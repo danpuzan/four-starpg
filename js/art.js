@@ -100,6 +100,29 @@ const STAR_PATTERN = [
   'yy...yy',
 ];
 
+// Hero animation frames are made by swapping a few rows of the base drawing.
+const HERO_LEGS_STEP = { 14: '.....kggkggk....', 15: '.....kkk.kkk....' };
+const HERO_BACK = {
+  4: '....khhhhhhk....', 5: '....khhhhhhk....', 6: '....khhhhhhk....', 7: '.....khhhhk.....',
+  9: '...kbbbbbbbbk...', 10: '...kbbbbbbbbk...', 11: '...kbbbbbbbbk...',
+};
+const HERO_SIDE = { 4: '....khsssssk....', 5: '....kssssksk....' };
+
+function withRows(rows, ...overrides) {
+  const out = rows.slice();
+  for (const override of overrides) {
+    for (const [i, row] of Object.entries(override)) out[i] = row;
+  }
+  return out;
+}
+
+// Moves the whole drawing down (dy > 0) or up (dy < 0) - a cheap bounce frame.
+function shiftRows(rows, dy) {
+  const blank = '.'.repeat(TILE);
+  if (dy > 0) return [...Array(dy).fill(blank), ...rows.slice(0, rows.length - dy)];
+  return [...rows.slice(-dy), ...Array(-dy).fill(blank)];
+}
+
 // Same seed = same "random" pixels every time, so tiles don't change between visits.
 function seededRandom(seed) {
   let s = seed;
@@ -124,8 +147,8 @@ function makeSpriteTexture(scene, key, sprite) {
   tex.refresh();
 }
 
-function makeTileTexture(scene, key, draw) {
-  const tex = scene.textures.createCanvas(key, TILE, TILE);
+function makeTileTexture(scene, key, draw, size = TILE) {
+  const tex = scene.textures.createCanvas(key, size, size);
   const ctx = tex.getContext();
   const px = (x, y, color) => {
     ctx.fillStyle = color;
@@ -133,7 +156,7 @@ function makeTileTexture(scene, key, draw) {
   };
   const fill = (color) => {
     ctx.fillStyle = color;
-    ctx.fillRect(0, 0, TILE, TILE);
+    ctx.fillRect(0, 0, size, size);
   };
   draw(px, fill);
   tex.refresh();
@@ -165,10 +188,97 @@ function drawWall(px, fill) {
   }
 }
 
-function makeAllTextures(scene) {
-  for (const [key, sprite] of Object.entries(SPRITES)) {
-    makeSpriteTexture(scene, key, sprite);
+function makeCharacterTextures(scene) {
+  const hero = SPRITES.hero;
+  const heroFrames = {
+    'hero-down-0': hero.rows,
+    'hero-down-1': withRows(hero.rows, HERO_LEGS_STEP),
+    'hero-up-0': withRows(hero.rows, HERO_BACK),
+    'hero-up-1': withRows(hero.rows, HERO_BACK, HERO_LEGS_STEP),
+    'hero-side-0': withRows(hero.rows, HERO_SIDE),
+    'hero-side-1': withRows(hero.rows, HERO_SIDE, HERO_LEGS_STEP),
+  };
+  for (const [key, rows] of Object.entries(heroFrames)) {
+    makeSpriteTexture(scene, key, { palette: hero.palette, rows });
   }
+  makeSpriteTexture(scene, 'hero', hero);
+  makeSpriteTexture(scene, 'elder', SPRITES.elder);
+
+  for (const name of ['slime', 'wisp']) {
+    const sprite = SPRITES[name];
+    makeSpriteTexture(scene, name + '-0', sprite);
+    makeSpriteTexture(scene, name + '-1', { palette: sprite.palette, rows: shiftRows(sprite.rows, name === 'slime' ? 1 : -1) });
+  }
+
+  for (const dir of ['down', 'up', 'side']) {
+    scene.anims.create({
+      key: 'hero-walk-' + dir,
+      frames: [{ key: `hero-${dir}-0` }, { key: `hero-${dir}-1` }],
+      frameRate: 7,
+      repeat: -1,
+    });
+  }
+  scene.anims.create({ key: 'slime-idle', frames: [{ key: 'slime-0' }, { key: 'slime-1' }], frameRate: 3, repeat: -1 });
+  scene.anims.create({ key: 'wisp-idle', frames: [{ key: 'wisp-0' }, { key: 'wisp-1' }], frameRate: 4, repeat: -1 });
+}
+
+// Small textures for spells, projectiles, particles and shadows.
+function makeEffectTextures(scene) {
+  const sparkColors = { gold: '#ffd84a', cyan: '#5fd3ff', purple: '#b98cff', white: '#ffffff' };
+  for (const [name, color] of Object.entries(sparkColors)) {
+    makeTileTexture(scene, 'spark-' + name, (px, fill) => fill(color), 2);
+  }
+  makeTileTexture(scene, 'starbit', (px) => {
+    drawStar(px, 0, 0, '#ffd84a');
+    px(3, 3, '#ffffff');
+  }, 7);
+  makeTileTexture(scene, 'orb', (px) => {
+    for (let y = 0; y < 6; y++) {
+      for (let x = 0; x < 6; x++) {
+        const d = Math.hypot(x - 2.5, y - 2.5);
+        if (d < 3) px(x, y, d < 1.5 ? '#ffffff' : '#5fd3ff');
+      }
+    }
+  }, 6);
+
+  makeTileTexture(scene, 'dust', (px, fill) => fill('#e8dcc0'), 2);
+
+  // Potion bottle (loot drop)
+  const potion = scene.textures.createCanvas('potion', 8, 10);
+  const pctx = potion.getContext();
+  const bottle = [
+    '..kkkk..',
+    '..kttk..',
+    '...kk...',
+    '..kwwk..',
+    '.krrrrk.',
+    'krwrrrrk',
+    'krwrrrrk',
+    'krrrrrrk',
+    '.krrrrk.',
+    '..kkkk..',
+  ];
+  const bottleColors = { k: OUTLINE, t: '#8a5a2b', w: '#ffffff', r: '#ff4f6f' };
+  bottle.forEach((row, y) => [...row].forEach((ch, x) => {
+    if (bottleColors[ch]) {
+      pctx.fillStyle = bottleColors[ch];
+      pctx.fillRect(x, y, 1, 1);
+    }
+  }));
+  potion.refresh();
+
+  const shadow = scene.textures.createCanvas('shadow', 14, 5);
+  const ctx = shadow.getContext();
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+  ctx.beginPath();
+  ctx.ellipse(7, 2.5, 7, 2.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  shadow.refresh();
+}
+
+function makeAllTextures(scene) {
+  makeCharacterTextures(scene);
+  makeEffectTextures(scene);
 
   makeTileTexture(scene, 'grass', (px, fill) => drawGrass(px, fill, 1));
 

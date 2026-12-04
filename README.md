@@ -2,8 +2,8 @@
 
 *Four stars fell. Bring them home.*
 
-A small browser RPG prototype: explore a village, take a quest from Elder Lumen,
-fight shadow creatures in turn-based battles, level up, and restore the first fallen star.
+A small browser RPG prototype: choose a class, explore a village, take a quest from Elder Lumen,
+fight shadow creatures in real time with spells and dashes, level up, and restore the first fallen star.
 
 ## Play
 - **Online:** see the GitHub Pages link in this repo's About section.
@@ -11,8 +11,13 @@ fight shadow creatures in turn-based battles, level up, and restore the first fa
 
 | Key | Action |
 |---|---|
-| Arrows / WASD | Move, menu up/down |
-| Space / Enter | Talk, advance text, choose in battle |
+| Arrows / WASD | Move |
+| Space | Slash, talk, advance text |
+| J | Star Bolt |
+| K | Nova (unlocks at level 2) |
+| Shift / L | Dash |
+| E | Drink a potion |
+| I / Tab | Inventory |
 
 Progress saves automatically in your browser.
 
@@ -26,9 +31,9 @@ Progress saves automatically in your browser.
 | `js/state.js` | Player stats and browser save/load |
 | `js/art.js` | Pixel-art sprites and tiles |
 | `js/scenes/title.js` | Title screen |
-| `js/scenes/world.js` | Overworld: movement, NPC, enemies |
-| `js/scenes/hud.js` | Stats bar, quest line, dialogue box |
-| `js/scenes/battle.js` | Turn-based battles |
-| `docs/DESIGN.md` | Story, systems, and roadmap |
+| `js/scenes/classselect.js` | Choose one of the four classes |
+| `js/scenes/world.js` | Overworld: movement, spells, enemies, loot |
+| `js/scenes/hud.js` | Bars, hotbar, quest line, dialogue box, inventory |
+| `docs/DESIGN.md` | Vision, classes, systems, and roadmap |
 
-Dev shortcuts: `index.html?start=world` skips the title; `?start=battle` jumps into a fight.
+Dev shortcuts: `index.html?start=world` skips the title; `?start=classes` opens class select.

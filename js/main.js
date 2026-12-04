@@ -6,11 +6,15 @@ const config = {
   height: 576,
   pixelArt: true,
   backgroundColor: '#0b1026',
+  physics: {
+    default: 'arcade',
+    arcade: { debug: false },
+  },
   scale: {
     mode: Phaser.Scale.FIT,
     autoCenter: Phaser.Scale.CENTER_BOTH,
   },
-  scene: [BootScene, TitleScene, WorldScene, HUDScene, BattleScene],
+  scene: [BootScene, TitleScene, ClassSelectScene, WorldScene, HUDScene],
 };
 
 window.game = new Phaser.Game(config);

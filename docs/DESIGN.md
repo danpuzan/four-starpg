@@ -2,27 +2,52 @@
 
 The living design doc. Update it whenever a decision is made, so every work session starts from here.
 
+## Vision
+- **Four starting classes, one per fallen star**, each a different genre of game. Pick the one that matches the kind of game you like; replay with another.
+- **Skill expression** matters in every class: the better you play, the better you do - not just the higher your level.
+- **Feel:** snappy and responsive - instant movement, clear hit feedback, buffered inputs, no mushy delays.
+- **World:** much larger than the v0.1 village, built region by region (one region per star) once the core feels right.
+
+## The four classes
+
+| Class | Genre | Where fights happen | Skill expression | Status |
+|---|---|---|---|---|
+| **Vanguard** | Action (button pressing) | In the overworld, real time | Spell choice and timing, dodging, positioning, dash usage | **Playable (v0.2)** |
+| **Brawler** | Fighting game | Separate battle screen | Correct inputs/combos, reading and dodging enemy attacks | Planned |
+| **Duelist** | Card game (early Hearthstone / Yu-Gi-Oh feel) | Separate battle screen | Building the right deck and playing it well | Planned - Dan designs the card game |
+| **Beastbinder** | Monster tamer (Pokemon-like) | Separate battle screen | Catching the right creatures, choosing the right moves | Planned - Dan designs the creatures |
+
+Engine plan: touching an enemy in the overworld calls the chosen class's battle handler. Vanguard fights in place;
+the other three open their own battle scene, then return to the overworld with the result (win / run / lose).
+The v0.1 turn-based battle screen (git history, commit bd489b7) is a starting point for those scenes.
+
 ## Story
 - Four stars once watched over the land. One night they fell, and shadows crept out of the dark.
 - The hero restores the stars one by one. Each star = one chapter / region.
 - Chapter 1 (built): Elder Lumen's village. Defeat 3 shadows -> first star shard returns to the shrine.
-- Chapters 2-4: open. Ideas: a sunken star in the lake, a star in a mountain, a star that fell into space itself.
+- Chapters 2-4: open.
 
-## Systems (v0.1)
-- **World:** 30x20 tile map, grid movement, village safe zone, wandering enemies that respawn after 25s.
-- **Battle:** turn-based. Attack, Star Strike (4 SP, double damage, ignores defense), Potion (+12 HP), Run (60%).
-- **Growth:** XP to next level = level x 10. Level up: +5 HP, +2 SP, +2 ATK, +1 DEF, full heal.
-- **Recovery:** +1 SP every 6 steps; Elder Lumen fully heals you. Losing a battle = wake at the shrine, no penalty.
-- **Save:** automatic, browser localStorage (key `fourstarpg-save-v1`).
+## Vanguard systems (v0.2)
+- **Movement:** free 8-direction, instant start/stop. Each step hops with dust and a squash on landing.
+- **Abilities:** Slash (Space, free), Star Bolt (J, 3 MP), Nova (K, 8 MP, unlocks Lv 2), Dash (Shift/L, brief invulnerability).
+- **Feel:** 40-70ms hit-stop on impact, 150ms input buffer on cooldowns, knockback, screen shake, damage numbers.
+- **Enemies:** Void Slime (chases), Star Wisp (keeps distance, shoots orbs). Respawn after 25s. Never enter the village.
+- **Resources:** HP/MP bars with numbers, XP bar, HP bar over the hero when hurt, red screen edge under 30% HP.
+- **Loot:** potions drop on the ground (35%) and are picked up by walking over them. Inventory panel on I / Tab.
+- **Growth:** XP to next level = level x 10. Level up: +5 HP, +3 MP, +2 ATK, full heal.
+- **Save:** automatic, browser localStorage.
 
 ## Roadmap ideas
-1. Sound effects and music
-2. More enemy types and a boss
-3. Inventory screen and equipment
-4. Second region (chapter 2)
-5. Touch controls for phones
-6. Cloud saves (accounts) - only once people are playing
+1. Dan play-tests v0.2 feel; tune speeds, hit-stop, dash distance
+2. More Vanguard spells (Dan's ideas) and a boss
+3. Bigger world: more regions and map transitions
+4. Dan's hand-drawn art: sprite sheets (4-6 frames per walk direction)
+5. Brawler / Duelist / Beastbinder battle scenes
+6. Sound and music, touch controls, cloud saves later
 
 ## Decisions log
-- 2026-12-03: Phaser 3 + plain JavaScript, no build step, so it runs by opening `index.html` and hosts free on GitHub Pages.
-- 2026-12-03: All art drawn in code for now; swap in CC0 art packs or commissioned art later.
+- 2026-12-03: Phaser 3 + plain JavaScript, no build step; hosted free on GitHub Pages.
+- 2026-12-03: All art drawn in code for now; Dan will hand-draw frames later.
+- 2026-12-04: Four genre classes chosen. Vanguard = real-time overworld combat; the other three get separate battle screens.
+- 2026-12-04: Card class is named Duelist; fighting-game class is Brawler.
+- 2026-12-04: Feel goals: snappy movement, pronounced steps, skill expression, clear resource and loot visibility.

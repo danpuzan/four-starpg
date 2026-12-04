@@ -1,4 +1,4 @@
-// World data: map layout, enemies, story text.
+// World data: map layout, classes, abilities, enemies, story text.
 // Edit this file to change the map, balance, or dialogue - no engine code needed.
 
 const TILE = 16;            // art is drawn at 16x16 pixels
@@ -41,9 +41,57 @@ const TILE_KEYS = {
 
 const START = { x: 9, y: 5 };
 const ELDER = { x: 9, y: 3 };
+const SHRINE = { x: 9, y: 2 };
 
-// The village (top-left) is a safe zone: enemies never wander into it.
+// The village (top-left) is a safe zone: enemies never enter it or chase you inside.
 const SAFE_ZONE = { maxX: 12, maxY: 6 };
+
+function tileCenter(t) {
+  return t * TS + TS / 2;
+}
+
+// ---------- the four starting classes (one per fallen star) ----------
+
+const CLASSES = [
+  {
+    id: 'vanguard', name: 'Vanguard', genre: 'Action', color: 0xffd84a, available: true,
+    tagline: 'Real-time spells and dashes.',
+    best: 'Mobility and spell combos', quirk: 'Abilities run on cooldowns', weak: 'Fragile when cornered',
+  },
+  {
+    id: 'brawler', name: 'Brawler', genre: 'Fighting game', color: 0xff6f6f, available: false,
+    tagline: 'Read your foe. Land the combo.',
+    best: 'Huge single-target damage', quirk: 'Timing-based inputs', weak: 'Struggles against groups',
+  },
+  {
+    id: 'duelist', name: 'Duelist', genre: 'Card game', color: 0xb98cff, available: false,
+    tagline: 'Build a deck. Draw your fate.',
+    best: 'Flexible strategies', quirk: 'Random card draws', weak: 'Slow to start a fight',
+  },
+  {
+    id: 'beastbinder', name: 'Beastbinder', genre: 'Monster tamer', color: 0x6fe08a, available: false,
+    tagline: 'Befriend creatures to fight beside you.',
+    best: 'A team of allies', quirk: 'Creatures level up on their own', weak: 'Weak on your own',
+  },
+];
+
+// ---------- Vanguard abilities ----------
+
+const ABILITIES = {
+  slash: { name: 'Slash', label: 'Spc', icon: '⚔', cooldown: 380, mana: 0, level: 1 },
+  bolt: { name: 'Star Bolt', label: 'J', icon: '✦', cooldown: 450, mana: 3, level: 1 },
+  nova: { name: 'Nova', label: 'K', icon: '✺', cooldown: 3000, mana: 8, level: 2 },
+  dash: { name: 'Dash', label: 'Shift', icon: '»', cooldown: 1100, mana: 0, level: 1 },
+};
+const ABILITY_ORDER = ['slash', 'bolt', 'nova', 'dash'];
+
+const HERO_SPEED = 170;       // pixels per second
+const MANA_REGEN = 2;         // mana per second
+const NOVA_RADIUS = 2.5 * TS;
+const POTION_HEAL = 12;
+const POTION_DROP_CHANCE = 0.35;
+
+// ---------- enemies ----------
 
 const SPAWNS = [
   { x: 25, y: 5, type: 'wisp' },
@@ -54,17 +102,18 @@ const SPAWNS = [
   { x: 12, y: 17, type: 'slime' },
 ];
 
+// body = physics hitbox in art pixels: [width, height, offsetX, offsetY]
 const ENEMIES = {
-  slime: { name: 'Void Slime', tex: 'slime', hp: 12, atk: 5, def: 1, xp: 5 },
-  wisp: { name: 'Star Wisp', tex: 'wisp', hp: 9, atk: 7, def: 0, xp: 7 },
+  slime: { name: 'Void Slime', tex: 'slime', hp: 12, speed: 70, contact: 3, xp: 5, sparks: 'purple', body: [12, 8, 2, 7] },
+  wisp: { name: 'Star Wisp', tex: 'wisp', hp: 9, speed: 80, contact: 2, xp: 7, sparks: 'cyan', shoots: true, body: [10, 10, 3, 3] },
 };
-
-const STAR_STRIKE_COST = 4;
-const POTION_HEAL = 12;
+const ORB_DAMAGE = 4;
 
 function xpToNext(level) {
   return level * 10;
 }
+
+// ---------- story ----------
 
 // Quest stages: 0 = not started, 1 = hunting, 2 = return to elder, 3 = first star restored
 function elderLines(s) {

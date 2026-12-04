@@ -33,21 +33,21 @@ class TitleScene extends Phaser.Scene {
     }).setOrigin(0.5);
 
     this.input.keyboard.once('keydown-ENTER', () => {
-      if (hasSave) GameState.load();
-      else GameState.newGame();
-      this.begin();
+      if (hasSave) {
+        GameState.load();
+        this.goTo('World');
+      } else {
+        this.goTo('ClassSelect');
+      }
     });
     if (hasSave) {
-      this.input.keyboard.once('keydown-N', () => {
-        GameState.newGame();
-        this.begin();
-      });
+      this.input.keyboard.once('keydown-N', () => this.goTo('ClassSelect'));
     }
   }
 
-  begin() {
+  goTo(sceneKey) {
     this.input.keyboard.removeAllListeners();
     this.cameras.main.fadeOut(300);
-    this.cameras.main.once('camerafadeoutcomplete', () => this.scene.start('World'));
+    this.cameras.main.once('camerafadeoutcomplete', () => this.scene.start(sceneKey));
   }
 }
