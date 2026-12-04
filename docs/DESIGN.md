@@ -17,6 +17,13 @@ The living design doc. Update it whenever a decision is made, so every work sess
 | **Duelist** | Card game (early Hearthstone / Yu-Gi-Oh feel) | Separate battle screen | Building the right deck and playing it well | Planned - Dan designs the card game |
 | **Beastbinder** | Monster tamer (Pokemon-like) | Separate battle screen | Catching the right creatures, choosing the right moves | Planned - Dan designs the creatures |
 
+### Overworld utility per class (brainstorm - nothing decided)
+Each class should also change how you *explore*, not just how you fight:
+- **Vanguard:** learns movement spells (blink, leap, speed) to cross maps faster and reach shortcuts.
+- **Beastbinder:** uses caught creatures in the overworld - e.g. fly over areas, swim, dig.
+- **Duelist:** briefly summons a creature or spell from a card for an overworld effect (bridge, light, key).
+- **Brawler:** open. Ideas: smash boulders/walls to open paths, climb or wall-jump ledges, scare weak enemies away to skip fights.
+
 Engine plan: touching an enemy in the overworld calls the chosen class's battle handler. Vanguard fights in place;
 the other three open their own battle scene, then return to the overworld with the result (win / run / lose).
 The v0.1 turn-based battle screen (git history, commit bd489b7) is a starting point for those scenes.
