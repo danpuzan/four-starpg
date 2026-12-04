@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Four-StaRPG</title>
+  <style>
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: #05081a;
+      color: #9fd3ff;
+      font-family: "Lucida Console", "Courier New", monospace;
+    }
+    #game {
+      width: 100vw;
+      height: calc(100vh - 34px);
+    }
+    footer {
+      height: 34px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
+      opacity: 0.75;
+      padding: 0 16px;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div id="game"></div>
+  <footer>Arrow keys / WASD to move &middot; Space to talk and choose &middot; Progress saves automatically in this browser</footer>
+
+  <script src="js/lib/phaser.min.js"></script>
+  <script src="js/data.js"></script>
+  <script src="js/state.js"></script>
+  <script src="js/art.js"></script>
+  <script src="js/scenes/boot.js"></script>
+  <script src="js/scenes/title.js"></script>
+  <script src="js/scenes/world.js"></script>
+  <script src="js/scenes/hud.js"></script>
+  <script src="js/scenes/battle.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>
