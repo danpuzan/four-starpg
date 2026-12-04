@@ -6,14 +6,14 @@ const SCALE = 3;            // ...and shown 3x bigger
 const TS = TILE * SCALE;    // 48 screen pixels per tile
 const FONT = '"Lucida Console", "Courier New", monospace';
 
-// Legend:  . grass   , tall grass   * flowers   = path      (walkable)
-//          T tree    ~ water        # wall      S shrine    (blocked)
+// Legend:  . grass   , tall grass   * glowing flowers   = path          (walkable)
+//          T tree    ~ water        # wall    S star shrine    H house  (blocked)
 const MAP = [
-  'TTTTTTTTTTTTTTTTTTTTTTTTTTTTTT',
-  'T.....,......T.......~~~~~~..T',
-  'T..*...##S##.T.......~~~~~~..T',
-  'T..............,......~~~~...T',
-  'T.........=========.....~~...T',
+  'THHHHHTTTTTTTTTTTTTTTTTTTTTTTT',
+  'THHHHH,......T.......~~~~~~..T',
+  'THHHHH.##S##.T.......~~~~~~..T',
+  'THHHHH.........,......~~~~...T',
+  'THHHHH....=========.....~~...T',
   'T...,.....=.......=..........T',
   'T.....TT..=.......=....TT....T',
   'T.....TT..=...*...=....TT..*.T',
@@ -34,14 +34,16 @@ const MAP_W = MAP[0].length;
 const MAP_H = MAP.length;
 
 const WALKABLE = new Set(['.', ',', '*', '=']);
-const TILE_KEYS = {
-  '.': 'grass', ',': 'grass2', '*': 'flowers', '=': 'path',
-  '~': 'water0', 'T': 'tree', '#': 'wall', 'S': 'shrine',
-};
 
 const START = { x: 9, y: 5 };
 const ELDER = { x: 9, y: 3 };
 const SHRINE = { x: 9, y: 2 };
+const HOUSE = { x: 1, y: 0 };   // top-left tile of the 5x5 house
+
+// Fallen-star crystals: glowing decorations (walk-through).
+const CRYSTALS = [
+  { x: 16, y: 2 }, { x: 27, y: 9 }, { x: 3, y: 9 }, { x: 18, y: 17 }, { x: 26, y: 13 }, { x: 13, y: 7 },
+];
 
 // The village (top-left) is a safe zone: enemies never enter it or chase you inside.
 const SAFE_ZONE = { maxX: 12, maxY: 6 };
@@ -95,17 +97,17 @@ const POTION_DROP_CHANCE = 0.35;
 
 const SPAWNS = [
   { x: 25, y: 5, type: 'wisp' },
-  { x: 14, y: 10, type: 'slime' },
-  { x: 5, y: 16, type: 'slime' },
+  { x: 14, y: 10, type: 'stump' },
+  { x: 5, y: 16, type: 'stump' },
   { x: 24, y: 16, type: 'wisp' },
-  { x: 19, y: 12, type: 'slime' },
-  { x: 12, y: 17, type: 'slime' },
+  { x: 19, y: 12, type: 'stump' },
+  { x: 12, y: 17, type: 'stump' },
 ];
 
 // body = physics hitbox in art pixels: [width, height, offsetX, offsetY]
 const ENEMIES = {
-  slime: { name: 'Void Slime', tex: 'slime', hp: 12, speed: 70, contact: 3, xp: 5, sparks: 'purple', body: [12, 8, 2, 7] },
-  wisp: { name: 'Star Wisp', tex: 'wisp', hp: 9, speed: 80, contact: 2, xp: 7, sparks: 'cyan', shoots: true, body: [10, 10, 3, 3] },
+  stump: { name: 'Shadow Stump', tex: 'stump', hp: 14, speed: 65, contact: 3, xp: 5, sparks: 'purple', body: [14, 8, 9, 22] },
+  wisp: { name: 'Star Wisp', tex: 'wisp', hp: 9, speed: 80, contact: 2, xp: 7, sparks: 'cyan', shoots: true, glow: true, body: [10, 10, 3, 3] },
 };
 const ORB_DAMAGE = 4;
 
@@ -122,7 +124,7 @@ function elderLines(s) {
       return [
         'Ah... a traveler, under a sky missing four stars.',
         'Long ago, four stars watched over this land. One night they fell, and shadows crept out of the dark.',
-        'Void Slimes and Star Wisps now roam where the starlight faded.',
+        'Shadow Stumps and Star Wisps now roam where the starlight faded.',
         'Defeat 3 of them and I may sense where the first star fell. Come back to me whenever you need healing.',
       ];
     case 1:

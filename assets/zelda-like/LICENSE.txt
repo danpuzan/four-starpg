@@ -1,0 +1,5 @@
+"Zelda-like tilesets and sprites" by ArMM1998
+https://opengameart.org/content/zelda-like-tilesets-and-sprites
+License: CC0 1.0 (public domain) - https://creativecommons.org/publicdomain/zero/1.0/
+
+Used as placeholder base art. The game recolors it at load time (see js/art.js).

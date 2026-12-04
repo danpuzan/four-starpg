@@ -25,20 +25,25 @@ class WorldScene extends Phaser.Scene {
     }));
     this.addWall(ELDER.x, ELDER.y);
 
-    this.elder = this.add.sprite(tileCenter(ELDER.x), tileCenter(ELDER.y), 'elder').setScale(SCALE);
+    // Sprites from the art pack have their shadow drawn in; origin = feet.
+    this.elder = this.add.sprite(tileCenter(ELDER.x), (ELDER.y + 1) * TS - 4, 'elder')
+      .setOrigin(0.5, 1).setScale(SCALE);
     this.elder.setDepth(this.elder.y);
-    this.addShadow(this.elder);
-    if (s.shards > 0) this.addShrineGlow();
+    if (s.shards > 0) this.lightShrine();
 
     // Two parts: an invisible physics body (where the hero really is) and the visible art,
     // which can bounce, squash and stretch without affecting collisions.
-    this.hero = this.physics.add.sprite(0, 0, 'hero-down-0').setScale(SCALE).setVisible(false);
+    this.hero = this.physics.add.sprite(0, 0, 'blank16').setScale(SCALE).setVisible(false);
     this.hero.body.setSize(8, 6).setOffset(4, 10);   // hitbox = feet only
     this.hero.setCollideWorldBounds(true);
+    if (!this.isWalkableTile(s.x, s.y)) {
+      s.x = START.x;
+      s.y = START.y;
+    }
     this.placeHero(s.x, s.y);
-    this.addShadow(this.hero);
     this.physics.add.collider(this.hero, this.walls);
-    this.heroArt = this.add.sprite(this.hero.x, this.hero.y, 'hero-down-0').setScale(SCALE);
+    this.heroArt = this.add.sprite(this.hero.x, this.hero.y, 'hero', 0).setOrigin(0.5, 0.97).setScale(SCALE);
+    this.attackingUntil = 0;
     this.stepClock = 0;
     this.lastStep = 0;
     this.bob = 0;          // pixels the art is lifted mid-step
@@ -46,6 +51,7 @@ class WorldScene extends Phaser.Scene {
     this.dashUntil = 0;
     this.heroBar = this.add.rectangle(0, 0, 36, 5, 0xff6f6f).setOrigin(0, 0.5).setDepth(9601);
     this.heroBarBg = this.add.rectangle(0, 0, 36, 5, 0x000000, 0.6).setOrigin(0, 0.5).setDepth(9600);
+    this.createAtmosphere();
 
     this.loot = this.physics.add.group();
     this.physics.add.overlap(this.hero, this.loot, (hero, item) => this.pickUp(item));
@@ -119,15 +125,39 @@ class WorldScene extends Phaser.Scene {
   drawMap() {
     this.waterTiles = [];
     this.waterFrame = 0;
+    this.flowerSpots = [];
+    const pick = (frames, x, y) => frames[(x * 7 + y * 13) % frames.length];   // stable "random" variety
+    const tile = (x, y, frame) => this.add.image(x * TS, y * TS, 'ow', frame).setOrigin(0).setScale(SCALE);
+
     MAP.forEach((row, y) => {
       [...row].forEach((ch, x) => {
-        let key = TILE_KEYS[ch] || 'grass';
-        if (ch === 'S' && GameState.data.shards > 0) key = 'shrineLit';
-        const img = this.add.image(x * TS, y * TS, key).setOrigin(0).setScale(SCALE);
-        if (ch === '~') this.waterTiles.push(img);
-        if (ch === 'S') this.shrineTile = img;
+        switch (ch) {
+          case ',': tile(x, y, GROUND.tufts); break;
+          case '*':
+            tile(x, y, pick(GROUND.grass, x, y));            // flower tiles are see-through overlays
+            tile(x, y, pick(GROUND.flowers, x, y));
+            this.flowerSpots.push({ x, y });
+            break;
+          case '=': tile(x, y, GROUND.path); break;
+          case '~': this.waterTiles.push(tile(x, y, pick(GROUND.water, x, y))); break;
+          case '#':
+          case 'S': tile(x, y, GROUND.wall); break;
+          default: tile(x, y, pick(GROUND.grass, x, y));
+        }
+        if (ch === 'T') {
+          // Trees are 2x2 tiles drawn over each tree spot; neighbours overlap into a dense forest.
+          this.add.image(tileCenter(x), (y + 1) * TS + 6, 'tree').setOrigin(0.5, 1).setScale(SCALE).setDepth((y + 1) * TS);
+        }
       });
     });
+
+    this.add.image(HOUSE.x * TS, HOUSE.y * TS, 'house').setOrigin(0).setScale(SCALE).setDepth((HOUSE.y + 5) * TS);
+    this.add.image(tileCenter(SHRINE.x), (SHRINE.y + 1) * TS, 'statue').setOrigin(0.5, 1).setScale(SCALE)
+      .setDepth((SHRINE.y + 1) * TS);
+  }
+
+  isWalkableTile(x, y) {
+    return x >= 0 && y >= 0 && x < MAP_W && y < MAP_H && WALKABLE.has(MAP[y][x]);
   }
 
   addWall(x, y) {
@@ -136,20 +166,68 @@ class WorldScene extends Phaser.Scene {
     this.walls.add(zone);
   }
 
-  addShrineGlow() {
-    const glow = this.add.circle(tileCenter(SHRINE.x), tileCenter(SHRINE.y), 34, 0xffd84a, 0.3)
-      .setBlendMode(Phaser.BlendModes.ADD).setDepth(1);
-    this.tweens.add({ targets: glow, alpha: 0.08, scale: 1.3, duration: 1200, yoyo: true, repeat: -1 });
+  // A restored star shard floats above the statue.
+  lightShrine() {
+    const x = tileCenter(SHRINE.x);
+    const y = SHRINE.y * TS - 40;
+    const glow = this.add.image(x, y, 'glow').setScale(3).setTint(0xffd84a)
+      .setBlendMode(Phaser.BlendModes.ADD).setDepth(8001).setAlpha(0.7);
+    const star = this.add.image(x, y, 'starbit').setScale(SCALE * 1.4).setDepth(8002);
+    this.tweens.add({ targets: [star, glow], y: y - 8, duration: 1400, yoyo: true, repeat: -1, ease: 'Sine.InOut' });
+    this.tweens.add({ targets: glow, alpha: 0.35, scale: 3.6, duration: 1400, yoyo: true, repeat: -1 });
+  }
+
+  // Twilight mood: a blue-violet wash, darker screen edges, and glowing light sources on top.
+  createAtmosphere() {
+    const { width, height } = this.scale;
+    const add = Phaser.BlendModes.ADD;
+    this.add.rectangle(0, 0, width, height, 0x1a1450, 0.22).setOrigin(0).setScrollFactor(0).setDepth(8000);
+    this.add.image(0, 0, 'vignette').setOrigin(0).setScrollFactor(0).setDepth(30000);
+
+    this.heroLight = this.add.image(0, 0, 'glow').setScale(5).setTint(0xfff1c8).setAlpha(0.22)
+      .setBlendMode(add).setDepth(8001);
+
+    for (const c of CRYSTALS) {
+      const x = tileCenter(c.x);
+      const y = (c.y + 1) * TS - 6;
+      this.add.image(x, y, 'crystal').setOrigin(0.5, 1).setScale(SCALE).setDepth(y);
+      const glow = this.add.image(x, y - 20, 'glow').setScale(2.2).setTint(0x7fd8ff).setAlpha(0.6)
+        .setBlendMode(add).setDepth(8001);
+      this.tweens.add({ targets: glow, alpha: 0.25, scale: 2.8, duration: 1600 + Math.random() * 800, yoyo: true, repeat: -1 });
+    }
+
+    for (const f of this.flowerSpots) {
+      const glow = this.add.image(tileCenter(f.x), tileCenter(f.y), 'glow').setScale(1.2)
+        .setTint(Math.random() < 0.5 ? 0xb98cff : 0x7fffd4).setAlpha(0.5).setBlendMode(add).setDepth(8001);
+      this.tweens.add({ targets: glow, alpha: 0.15, duration: 1200 + Math.random() * 1200, yoyo: true, repeat: -1 });
+    }
+
+    // Stars reflected in the water
+    for (const tile of this.waterTiles) {
+      if (Math.random() < 0.55) {
+        const dot = this.add.rectangle(tile.x + Math.random() * TS, tile.y + Math.random() * TS, 3, 3, 0xffffff)
+          .setDepth(1).setAlpha(0.8);
+        this.tweens.add({ targets: dot, alpha: 0.1, duration: 700 + Math.random() * 1500, yoyo: true, repeat: -1, delay: Math.random() * 1000 });
+      }
+    }
+
+    // Fireflies drifting over the whole map
+    this.add.particles(0, 0, 'glow', {
+      emitZone: { type: 'random', source: new Phaser.Geom.Rectangle(0, 0, MAP_W * TS, MAP_H * TS) },
+      frequency: 90,
+      lifespan: { min: 3000, max: 6000 },
+      speedX: { min: -12, max: 12 },
+      speedY: { min: -14, max: 6 },
+      scale: { min: 0.08, max: 0.16 },
+      tint: [0xfff27a, 0xc8ff8a, 0x9fe8ff],
+      alpha: { onUpdate: (particle, key, t) => Math.sin(t * Math.PI) * 0.9 },
+      blendMode: 'ADD',
+    }).setDepth(8001);
   }
 
   animateWater() {
     this.waterFrame = 1 - this.waterFrame;
-    for (const tile of this.waterTiles) tile.setTexture('water' + this.waterFrame);
-  }
-
-  addShadow(obj) {
-    obj.shadow = this.add.image(obj.x, obj.y, 'shadow').setScale(SCALE);
-    this.shadowed.push(obj);
+    this.waterTiles.forEach((tile, i) => tile.setFrame(GROUND.water[(i + this.waterFrame) % 2]));
   }
 
   inSafeZone(px, py) {
@@ -177,10 +255,13 @@ class WorldScene extends Phaser.Scene {
   // ---------- every frame ----------
 
   update(time, delta) {
+    // Depth = where the feet are, so things lower on screen draw in front.
     for (const obj of this.shadowed) {
       if (!obj.active) continue;
-      obj.shadow.setPosition(obj.x, obj.y + 22).setDepth(obj.y - 1);
-      obj.setDepth(obj.y);
+      const feet = obj.body ? obj.body.bottom : obj.y;
+      if (obj.shadow) obj.shadow.setPosition(obj.x, feet).setDepth(feet - 1);
+      if (obj.glow) obj.glow.setPosition(obj.x, obj.y);
+      obj.setDepth(feet);
     }
     this.shadowed = this.shadowed.filter(obj => obj.active);
     this.drawHero(time, delta);
@@ -219,10 +300,10 @@ class WorldScene extends Phaser.Scene {
     const dx = (c.left.isDown || k.A.isDown ? -1 : 0) + (c.right.isDown || k.D.isDown ? 1 : 0);
     const dy = (c.up.isDown || k.W.isDown ? -1 : 0) + (c.down.isDown || k.S.isDown ? 1 : 0);
 
+    const attacking = time < this.attackingUntil;
     if (dx === 0 && dy === 0) {
       this.hero.setVelocity(0, 0);
-      this.heroArt.anims.stop();
-      this.heroArt.setTexture(`hero-${this.heroDir}-0`);
+      if (!attacking) this.standStill();
       this.bob *= 0.6;
       return;
     }
@@ -232,9 +313,8 @@ class WorldScene extends Phaser.Scene {
 
     if (dy < 0) this.heroDir = 'up';
     else if (dy > 0) this.heroDir = 'down';
-    else this.heroDir = 'side';
-    this.heroArt.setFlipX(this.heroDir === 'side' && dx < 0);
-    this.heroArt.anims.play('hero-walk-' + this.heroDir, true);
+    else this.heroDir = dx > 0 ? 'right' : 'left';
+    if (!attacking) this.heroArt.anims.play('hero-walk-' + this.heroDir, true);
 
     // Each step is a little hop; landing a step kicks up dust and squashes the hero.
     this.stepClock += delta * 0.018;
@@ -247,6 +327,13 @@ class WorldScene extends Phaser.Scene {
     }
   }
 
+  // First frame of the current direction's walk = standing pose.
+  standStill() {
+    const standFrame = { down: 0, right: 17, up: 34, left: 51 };
+    this.heroArt.anims.stop();
+    this.heroArt.setTexture('hero', standFrame[this.heroDir]);
+  }
+
   // Positions the visible hero art on top of the physics body, with bounce / squash / stretch.
   drawHero(time, delta) {
     this.squash = Math.max(0, this.squash - delta / 110);
@@ -256,13 +343,16 @@ class WorldScene extends Phaser.Scene {
       sx = 1.3;
       sy = 0.8;
     }
+    // Origin is at the feet, so squash and stretch happen from the ground up.
+    const feet = this.hero.body.bottom;
     this.heroArt.setScale(SCALE * sx, SCALE * sy);
-    this.heroArt.setPosition(this.hero.x, this.hero.y - this.bob + 24 * (1 - sy));
-    this.heroArt.setDepth(this.hero.y + 0.5);
+    this.heroArt.setPosition(this.hero.x, feet + 4 - this.bob);
+    this.heroArt.setDepth(feet + 0.5);
+    this.heroLight.setPosition(this.hero.x, feet - 30);
 
     const s = GameState.data;
     const hurt = s.hp < s.maxHp;
-    const barY = this.heroArt.y - 34;
+    const barY = feet - 84 - this.bob;
     this.heroBarBg.setVisible(hurt).setPosition(this.hero.x - 18, barY);
     this.heroBar.setVisible(hurt).setPosition(this.hero.x - 18, barY);
     this.heroBar.setSize(36 * s.hp / s.maxHp, 5);
@@ -315,8 +405,7 @@ class WorldScene extends Phaser.Scene {
         s.quest = 3;
         s.shards = 1;
         s.potions += 2;
-        this.shrineTile.setTexture('shrineLit');
-        this.addShrineGlow();
+        this.lightShrine();
         this.cameras.main.flash(500, 255, 216, 74);
         this.hud.toast('A star shard returns!  ★ 1/4');
       }
@@ -361,6 +450,9 @@ class WorldScene extends Phaser.Scene {
 
   slash() {
     const angle = this.facing.angle();
+    this.attackingUntil = this.time.now + 190;
+    this.heroArt.play('hero-attack-' + this.heroDir);
+    this.heroArt.once('animationcomplete', () => this.standStill());
     const arc = this.add.graphics().setDepth(9000);
     arc.lineStyle(7, 0xffffff, 0.9);
     arc.beginPath();
@@ -431,7 +523,8 @@ class WorldScene extends Phaser.Scene {
   }
 
   afterimage() {
-    const ghost = this.add.image(this.heroArt.x, this.heroArt.y, this.heroArt.texture.key)
+    const ghost = this.add.image(this.heroArt.x, this.heroArt.y, this.heroArt.texture.key, this.heroArt.frame.name)
+      .setOrigin(this.heroArt.originX, this.heroArt.originY)
       .setScale(this.heroArt.scaleX, this.heroArt.scaleY).setFlipX(this.heroArt.flipX)
       .setTint(0x5fd3ff).setAlpha(0.6).setDepth(this.heroArt.depth - 1);
     this.tweens.add({ targets: ghost, alpha: 0, duration: 280, onComplete: () => ghost.destroy() });
@@ -452,7 +545,9 @@ class WorldScene extends Phaser.Scene {
   spawnEnemy(i) {
     const spawn = SPAWNS[i];
     const def = ENEMIES[spawn.type];
-    const enemy = this.enemies.create(tileCenter(spawn.x), tileCenter(spawn.y), def.tex + '-0').setScale(SCALE);
+    const isWisp = spawn.type === 'wisp';
+    const enemy = this.enemies.create(tileCenter(spawn.x), tileCenter(spawn.y), isWisp ? 'wisp-0' : 'stump', 0)
+      .setScale(SCALE);
     const [w, h, ox, oy] = def.body;
     enemy.body.setSize(w, h).setOffset(ox, oy);
     enemy.kind = spawn.type;
@@ -461,10 +556,33 @@ class WorldScene extends Phaser.Scene {
     enemy.nextThink = 0;
     enemy.stunUntil = 0;
     enemy.nextShot = this.time.now + 1500;
-    enemy.play(def.tex + '-idle');
+    enemy.play(isWisp ? 'wisp-idle' : 'stump-sleep');
     enemy.barBg = this.add.rectangle(0, 0, 32, 5, 0x000000, 0.6).setOrigin(0, 0.5).setDepth(9600).setVisible(false);
     enemy.bar = this.add.rectangle(0, 0, 32, 5, 0xff6f6f).setOrigin(0, 0.5).setDepth(9601).setVisible(false);
-    this.addShadow(enemy);
+    if (isWisp) {
+      // Wisps are light creatures: code-drawn, with their own glow and a ground shadow.
+      enemy.shadow = this.add.image(enemy.x, enemy.y, 'shadow').setScale(SCALE);
+      enemy.glow = this.add.image(enemy.x, enemy.y, 'glow').setScale(2.4).setTint(0x5fd3ff).setAlpha(0.55)
+        .setBlendMode(Phaser.BlendModes.ADD).setDepth(8001);
+    }
+    this.shadowed.push(enemy);
+  }
+
+  // Stumps sleep until they notice you, then walk in the direction they're moving.
+  animateEnemy(enemy, chasing) {
+    if (enemy.kind !== 'stump') {
+      if (enemy.body.velocity.x !== 0) enemy.setFlipX(enemy.body.velocity.x < 0);
+      return;
+    }
+    const v = enemy.body.velocity;
+    if (!chasing && v.lengthSq() < 1) {
+      enemy.play('stump-sleep', true);
+      return;
+    }
+    let dir;
+    if (Math.abs(v.x) > Math.abs(v.y)) dir = v.x > 0 ? 'right' : 'left';
+    else dir = v.y < 0 ? 'up' : 'down';
+    enemy.play('stump-walk-' + dir, true);
   }
 
   respawnEnemy(i) {
@@ -483,14 +601,16 @@ class WorldScene extends Phaser.Scene {
     for (const enemy of this.enemies.getChildren()) {
       const def = ENEMIES[enemy.kind];
       const hurt = enemy.hp < def.hp;
-      enemy.barBg.setVisible(hurt).setPosition(enemy.x - 16, enemy.y - 30);
-      enemy.bar.setVisible(hurt).setPosition(enemy.x - 16, enemy.y - 30);
+      const barY = enemy.kind === 'stump' ? enemy.y - 40 : enemy.y - 30;
+      enemy.barBg.setVisible(hurt).setPosition(enemy.x - 16, barY);
+      enemy.bar.setVisible(hurt).setPosition(enemy.x - 16, barY);
       enemy.bar.setSize(32 * Math.max(0, enemy.hp) / def.hp, 5);
 
       if (time < enemy.stunUntil) continue;
 
       const dist = Phaser.Math.Distance.Between(enemy.x, enemy.y, this.hero.x, this.hero.y);
-      if (!heroSafe && dist < 5 * TS) {
+      const chasing = !heroSafe && dist < 5 * TS;
+      if (chasing) {
         const angle = Phaser.Math.Angle.Between(enemy.x, enemy.y, this.hero.x, this.hero.y);
         let speed = def.speed;
         if (def.shoots && dist < 3 * TS) speed = -def.speed * 0.6;   // wisps keep their distance
@@ -508,7 +628,7 @@ class WorldScene extends Phaser.Scene {
       // Never step into the village.
       const v = enemy.body.velocity;
       if (this.inSafeZone(enemy.x + v.x * 0.15, enemy.y + v.y * 0.15)) enemy.setVelocity(0, 0);
-      if (v.x !== 0) enemy.setFlipX(v.x < 0);
+      this.animateEnemy(enemy, chasing);
     }
   }
 
@@ -536,7 +656,8 @@ class WorldScene extends Phaser.Scene {
     const s = GameState.data;
     const def = ENEMIES[enemy.kind];
     this.sparks[def.sparks].explode(20, enemy.x, enemy.y);
-    enemy.shadow.destroy();
+    if (enemy.shadow) enemy.shadow.destroy();
+    if (enemy.glow) enemy.glow.destroy();
     enemy.bar.destroy();
     enemy.barBg.destroy();
     const spawnId = enemy.spawnId;
@@ -579,10 +700,11 @@ class WorldScene extends Phaser.Scene {
   // ---------- loot & inventory ----------
 
   dropPotion(x, y) {
-    const item = this.loot.create(x, y, 'potion').setScale(SCALE).setDepth(y);
+    // Loot draws above the twilight wash (depth 8000) so drops always stand out.
+    const item = this.loot.create(x, y, 'potion').setScale(SCALE).setDepth(8500);
     item.body.setSize(8, 8);
     item.pickableAt = this.time.now + 350;
-    item.glow = this.add.circle(x, y, 18, 0xff4f6f, 0.35).setBlendMode(Phaser.BlendModes.ADD).setDepth(y - 1);
+    item.glow = this.add.circle(x, y, 18, 0xff4f6f, 0.35).setBlendMode(Phaser.BlendModes.ADD).setDepth(8499);
     this.tweens.add({ targets: item.glow, alpha: 0.1, scale: 1.4, duration: 600, yoyo: true, repeat: -1 });
 
     // Pop out of the enemy and land nearby.

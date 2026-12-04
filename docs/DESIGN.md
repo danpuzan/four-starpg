@@ -28,6 +28,13 @@ Engine plan: touching an enemy in the overworld calls the chosen class's battle 
 the other three open their own battle scene, then return to the overworld with the result (win / run / lose).
 The v0.1 turn-based battle screen (git history, commit bd489b7) is a starting point for those scenes.
 
+## Art direction
+- **Twilight "starfall" mood:** blue-violet wash, teal foliage, indigo water with star reflections, vignette.
+- **Light sources pop:** fallen-star crystals, glowing flowers, fireflies, wisps, the shrine star, a soft light around the hero.
+- **Base art (placeholder):** CC0 pack by ArMM1998, recolored in code so it doesn't read as Zelda
+  (blue-cloaked hero, violet Shadow Stumps with cyan leaves). Dan's hand-drawn sprites replace it over time.
+- Art pipeline: PNGs in `assets/` -> `tools/embed-assets.sh` -> `js/assets.js` -> recolored in `js/art.js`.
+
 ## Story
 - Four stars once watched over the land. One night they fell, and shadows crept out of the dark.
 - The hero restores the stars one by one. Each star = one chapter / region.
@@ -38,7 +45,7 @@ The v0.1 turn-based battle screen (git history, commit bd489b7) is a starting po
 - **Movement:** free 8-direction, instant start/stop. Each step hops with dust and a squash on landing.
 - **Abilities:** Slash (Space, free), Star Bolt (J, 3 MP), Nova (K, 8 MP, unlocks Lv 2), Dash (Shift/L, brief invulnerability).
 - **Feel:** 40-70ms hit-stop on impact, 150ms input buffer on cooldowns, knockback, screen shake, damage numbers.
-- **Enemies:** Void Slime (chases), Star Wisp (keeps distance, shoots orbs). Respawn after 25s. Never enter the village.
+- **Enemies:** Shadow Stump (sleeps until you come close, then chases), Star Wisp (keeps distance, shoots orbs). Respawn after 25s. Never enter the village.
 - **Resources:** HP/MP bars with numbers, XP bar, HP bar over the hero when hurt, red screen edge under 30% HP.
 - **Loot:** potions drop on the ground (35%) and are picked up by walking over them. Inventory panel on I / Tab.
 - **Growth:** XP to next level = level x 10. Level up: +5 HP, +3 MP, +2 ATK, full heal.
@@ -58,3 +65,5 @@ The v0.1 turn-based battle screen (git history, commit bd489b7) is a starting po
 - 2026-12-04: Four genre classes chosen. Vanguard = real-time overworld combat; the other three get separate battle screens.
 - 2026-12-04: Card class is named Duelist; fighting-game class is Brawler.
 - 2026-12-04: Feel goals: snappy movement, pronounced steps, skill expression, clear resource and loot visibility.
+- 2026-12-04: Art = CC0 pack recolored + code-drawn atmosphere; "not super Zelda-like" - own palette and unique light-based pieces.
+- Next up (agreed): Diablo-style gear and rarity loot for the Vanguard.

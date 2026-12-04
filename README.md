@@ -23,7 +23,10 @@ Progress saves automatically in your browser.
 
 ## How it's built
 - [Phaser 3](https://phaser.io) game engine (`js/lib/phaser.min.js`), plain JavaScript, no build tools.
-- All art is drawn in code (`js/art.js`), with no image files.
+- Base art: ["Zelda-like tilesets and sprites" by ArMM1998](https://opengameart.org/content/zelda-like-tilesets-and-sprites) (CC0),
+  recolored at load time into the game's own twilight palette (`js/art.js`).
+  Wisps, crystals, lighting and effects are drawn in code.
+- After adding or changing a PNG in `assets/`, run `bash tools/embed-assets.sh` to rebuild `js/assets.js`.
 
 | File | What it holds |
 |---|---|
