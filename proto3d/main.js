@@ -18,7 +18,16 @@
     x < 0 || y < 0 || x >= MAP_W || y >= MAP_H || !WALKABLE.has(MAP[y][x]) || (x === ELDER.x && y === ELDER.y);
   const isWater = (x, y) => x >= 0 && y >= 0 && x < MAP_W && y < MAP_H && MAP[y][x] === '~';
 
-  loadEmbeddedImages(start);
+  loadEmbeddedImages((images) => {
+    try {
+      start(images);
+    } catch (err) {
+      // most often WebGL is off (remote desktop, old GPU driver) - say so instead of showing a blank screen
+      document.body.insertAdjacentHTML('beforeend',
+        '<div style="position:absolute;top:50%;width:100%;text-align:center;color:#ff8a8a">' +
+        '3D could not start: ' + err.message + '<br>Try Chrome or Edge on your own PC (not over remote desktop).</div>');
+    }
+  });
 
   function start(images) {
     document.getElementById('loading').remove();
