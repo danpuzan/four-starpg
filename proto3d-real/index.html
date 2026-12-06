@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Four-StaRPG Moonlit Ruins</title>
+  <style>
+    html, body {
+      margin: 0;
+      height: 100%;
+      overflow: hidden;
+      background: #05060c;
+      color: #e6e2d6;
+      font-family: Georgia, "Times New Roman", serif;
+      user-select: none;
+    }
+    canvas {
+      display: block;
+    }
+    #panel {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      max-width: min(400px, calc(100vw - 48px));
+      padding: 10px 14px;
+      background: rgba(8, 9, 16, 0.72);
+      border: 1px solid #4a4436;
+      font-size: 13px;
+      line-height: 1.55;
+    }
+    #panel h1 {
+      margin: 0 0 4px;
+      font-size: 16px;
+      font-weight: normal;
+      letter-spacing: 1px;
+      color: #d9c79b;
+    }
+    #panel button {
+      margin: 4px 4px 0 0;
+      padding: 3px 9px;
+      font: inherit;
+      font-size: 12px;
+      color: #e6e2d6;
+      background: #15161f;
+      border: 1px solid #3a3a48;
+      cursor: pointer;
+    }
+    #panel button.on {
+      background: #3b3426;
+      border-color: #d9c79b;
+    }
+    #panel a {
+      color: #a8c4d8;
+    }
+    #panel .small {
+      font-size: 11px;
+      color: #9a968a;
+    }
+    #fps {
+      position: absolute;
+      top: 12px;
+      right: 14px;
+      font: 12px monospace;
+      color: #8a8678;
+    }
+    #overlay {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      overflow: hidden;
+    }
+    .dmg {
+      position: absolute;
+      font-size: 18px;
+      color: #f1e3b5;
+      text-shadow: 0 0 4px #000, 0 2px 2px #000;
+      transform: translate(-50%, -50%);
+    }
+    #hud {
+      position: absolute;
+      left: 50%;
+      bottom: 14px;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: flex-end;
+      gap: 12px;
+    }
+    #life {
+      width: 70px;
+      height: 70px;
+      border-radius: 50%;
+      border: 1px solid #6a5f45;
+      background: #120607;
+      overflow: hidden;
+      position: relative;
+    }
+    #lifeFill {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: radial-gradient(circle at 40% 30%, #c4463a, #5a120d 70%);
+    }
+    .slot {
+      width: 46px;
+      height: 46px;
+      position: relative;
+      border: 1px solid #6a5f45;
+      background: rgba(12, 12, 20, 0.85);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
+      color: #d9c79b;
+    }
+    .slot .key {
+      position: absolute;
+      left: 3px;
+      top: 1px;
+      font-size: 10px;
+      color: #8a8678;
+    }
+    .slot .cd {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: rgba(0, 0, 0, 0.72);
+    }
+    #loading {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #a8c4d8;
+    }
+  </style>
+</head>
+<body>
+  <div id="loading">Loading scanned models... <span id="loadPct">0%</span></div>
+  <div id="overlay"></div>
+  <div id="panel">
+    <h1>Moonlit Ruins &mdash; one scene, four looks</h1>
+    <div><b>Click / hold</b> to move &middot; <b>Q</b> slash &middot; <b>W</b> starbolt &middot; <b>E</b> dash &middot; <b>R</b> nova</div>
+    <div class="small">Spells aim at the cursor. Wheel: zoom &middot; Z / C: rotate &middot; 1-4: switch look &middot; H: hide this panel. Wisps haunt the ruins &mdash; dodge their orbs.</div>
+    <div>Look:
+      <button data-look="real">A: Realistic</button>
+      <button data-look="ink">B: Ink &amp; wash</button>
+      <button data-look="hd2d">C: HD-2D (2.5D)</button>
+      <button data-look="pixel">D: Pixel 3D (2.5D)</button>
+    </div>
+    <div>Camera:
+      <button data-preset="arpg">ARPG</button>
+      <button data-preset="low">Low / cinematic</button>
+      <button data-preset="top">Top-down</button>
+    </div>
+    <div class="small">Every model and texture is a photo-scan from Poly Haven (CC0, free). The wanderer is a code-built placeholder for your own hero.
+      <a href="../proto3d/">3D test v1</a> &middot; <a href="../index.html">2D game</a></div>
+  </div>
+  <div id="fps"></div>
+  <div id="hud">
+    <div id="life"><div id="lifeFill"></div></div>
+    <div class="slot" data-skill="q"><span class="key">Q</span>Slash<div class="cd"></div></div>
+    <div class="slot" data-skill="w"><span class="key">W</span>Bolt<div class="cd"></div></div>
+    <div class="slot" data-skill="e"><span class="key">E</span>Dash<div class="cd"></div></div>
+    <div class="slot" data-skill="r"><span class="key">R</span>Nova<div class="cd"></div></div>
+  </div>
+
+  <script type="importmap">
+    { "imports": { "three": "../lib3d/three.module.js" } }
+  </script>
+  <script type="module" src="main.js"></script>
+</body>
+</html>

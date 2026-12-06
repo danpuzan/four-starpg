@@ -1,0 +1,6 @@
+All models, textures and the night sky (HDRI) in this folder come from Poly Haven (polyhaven.com)
+and are CC0 - public domain, free for any use, no attribution required.
+Models: gothic_statue, dead_tree_trunk, dead_tree_trunk_02, rock_moss_set_01, rock_moss_set_02, boulder_01,
+stone_fire_pit, Lantern_01, treasure_chest, large_castle_door, fern_02, shrub_02, tree_stump_01, rock_face_01,
+dry_branches_medium_01. Textures: forest_floor, mossy_cobblestone, castle_wall_slates, forest_leaves_02.
+HDRI: rogland_moonlit_night.
