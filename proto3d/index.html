@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Four-StaRPG 3D Test</title>
+  <style>
+    html, body {
+      margin: 0;
+      height: 100%;
+      overflow: hidden;
+      background: #0b1026;
+      color: #e8ecff;
+      font-family: "Lucida Console", "Courier New", monospace;
+    }
+    canvas {
+      display: block;
+    }
+    #panel {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      max-width: calc(100vw - 48px);
+      padding: 12px 14px;
+      background: rgba(11, 16, 38, 0.82);
+      border: 2px solid #ffd84a;
+      border-radius: 6px;
+      font-size: 13px;
+      line-height: 1.6;
+    }
+    #panel h1 {
+      margin: 0 0 6px;
+      font-size: 16px;
+      color: #ffd84a;
+    }
+    #panel button {
+      margin: 6px 6px 0 0;
+      padding: 4px 10px;
+      font: inherit;
+      color: #0b1026;
+      background: #9fd3ff;
+      border: 0;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    #panel button.on {
+      background: #ffd84a;
+    }
+    #panel a {
+      color: #9fd3ff;
+    }
+    #loading {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #9fd3ff;
+    }
+  </style>
+</head>
+<body>
+  <div id="loading">Loading...</div>
+  <div id="panel">
+    <h1>Four-StaRPG - 3D test</h1>
+    <div>Click (or hold) to move &middot; Wheel: zoom &middot; Z / C: rotate camera</div>
+    <div>Camera:
+      <button data-preset="arpg">ARPG (PoE-like)</button>
+      <button data-preset="hd2d">HD-2D (Octopath-like)</button>
+      <button data-preset="top">Top-down</button>
+    </div>
+    <div>Movement:
+      <button id="moveMode">Click to move</button>
+      <span id="moveHint"></span>
+    </div>
+    <div><a href="../index.html">&larr; back to the 2D game</a></div>
+  </div>
+
+  <script src="lib/three.min.js"></script>
+  <script src="../js/assets.js"></script>
+  <script src="../js/data.js"></script>
+  <script src="../js/art.js"></script>
+  <script src="main.js"></script>
+</body>
+</html>

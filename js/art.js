@@ -185,13 +185,14 @@ function addComposite(scene, key, sheet, [col, row, w, h]) {
   scene.textures.addCanvas(key, canvas);
 }
 
-function makePixelTexture(scene, key, sprite) {
-  const w = sprite.rows[0].length;
-  const h = sprite.rows.length;
-  const tex = scene.textures.createCanvas(key, w, h);
-  const ctx = tex.getContext();
+// Draws a letter-grid sprite onto a new canvas (shared by the 2D game and the 3D test).
+function pixelCanvas(sprite) {
+  const canvas = document.createElement('canvas');
+  canvas.width = sprite.rows[0].length;
+  canvas.height = sprite.rows.length;
+  const ctx = canvas.getContext('2d');
   sprite.rows.forEach((row, y) => {
-    for (let x = 0; x < w; x++) {
+    for (let x = 0; x < canvas.width; x++) {
       const color = sprite.palette[row[x]];
       if (color) {
         ctx.fillStyle = color;
@@ -199,7 +200,11 @@ function makePixelTexture(scene, key, sprite) {
       }
     }
   });
-  tex.refresh();
+  return canvas;
+}
+
+function makePixelTexture(scene, key, sprite) {
+  scene.textures.addCanvas(key, pixelCanvas(sprite));
 }
 
 function makeCanvasTexture(scene, key, w, h, draw) {
@@ -230,6 +235,10 @@ function shiftRows(rows, dy) {
 
 // Elder Lumen: painted over the pack's blank NPC template (front-facing frame).
 function makeElderTexture(scene, npcImage) {
+  scene.textures.addCanvas('elder', elderCanvas(npcImage));
+}
+
+function elderCanvas(npcImage) {
   const canvas = document.createElement('canvas');
   canvas.width = 16;
   canvas.height = 32;
@@ -262,7 +271,7 @@ function makeElderTexture(scene, npcImage) {
   ctx.fillStyle = '#ffd84a';
   ctx.fillRect(12, 7, 3, 1);
   ctx.fillRect(13, 6, 1, 3);
-  scene.textures.addCanvas('elder', canvas);
+  return canvas;
 }
 
 function makeEffectTextures(scene) {
