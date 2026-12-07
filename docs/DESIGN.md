@@ -28,6 +28,15 @@ Engine plan: touching an enemy in the overworld calls the chosen class's battle 
 the other three open their own battle scene, then return to the overworld with the result (win / run / lose).
 The v0.1 turn-based battle screen (git history, commit bd489b7) is a starting point for those scenes.
 
+### Subclasses (Dan's ideas, 12/06 - for a later version)
+Goal: subclasses that feel unique, not like WoW or PoE classes.
+- **Mirror:** built on blocks and parries. A successful block/parry lets you use a modified version of that
+  enemy's skill for a short time. Rewards reading enemies and timing (skill expression).
+- **Elemental (name open):** instead of one element (fire mage, lightning mage), you learn every element and
+  *fuse* them into attacks with unique effects (e.g. fire + ice = steam cloud, lightning + water = chain shock).
+- Skills are *learned* in the world somehow (trainers, tomes, quests, shrines, defeating enemies) - not
+  auto-granted on level up. Exact method open.
+
 ## Art direction
 - **Twilight "starfall" mood:** blue-violet wash, teal foliage, indigo water with star reflections, vignette.
 - **Light sources pop:** fallen-star crystals, glowing flowers, fireflies, wisps, the shrine star, a soft light around the hero.
@@ -66,4 +75,8 @@ The v0.1 turn-based battle screen (git history, commit bd489b7) is a starting po
 - 2026-12-04: Card class is named Duelist; fighting-game class is Brawler.
 - 2026-12-04: Feel goals: snappy movement, pronounced steps, skill expression, clear resource and loot visibility.
 - 2026-12-04: Art = CC0 pack recolored + code-drawn atmosphere; "not super Zelda-like" - own palette and unique light-based pieces.
+- 2026-12-06: Controls = PoE-style click-to-move, spells aimed at the cursor (QWERT), WASD as an option.
+- 2026-12-06: Asset-pack test (KayKit) rejected as childish; Moonlit Ruins test (Poly Haven scans, one source) liked.
+  Dan is between realistic + ARPG camera and HD-2D + low camera -> built "Hybrid" look + combat-aware auto camera
+  (low while exploring, rises in fights) + WoW-style right-drag camera. Awaiting his verdict.
 - Next up (agreed): Diablo-style gear and rarity loot for the Vanguard.

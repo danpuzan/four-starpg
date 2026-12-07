@@ -21,6 +21,8 @@ const TEST_MODE = params.has('test');   // headless tests: drive frames with tim
 const PRESETS = {
   arpg: { pitch: 50, dist: 13, fov: 40 },
   low: { pitch: 17, dist: 8, fov: 38 },
+  mid: { pitch: 36, dist: 11.5, fov: 36 },
+  auto: { pitch: 26, dist: 9.5, fov: 36, auto: true },   // low while exploring, rises to ARPG height in a fight
   top: { pitch: 80, dist: 16, fov: 40 },
 };
 const HERO = { speed: 5.2, maxHp: 100, regen: 3 };
@@ -30,7 +32,7 @@ const SKILLS = {
   e: { cooldown: 1.1, lock: 0.24, distance: 5.5 },
   r: { cooldown: 3, lock: 0.35, damage: 12, radius: 5 },
 };
-const WISP = { hp: 30, alertRange: 11, orbitRange: 5.5, shotEvery: 2.2, orbSpeed: 6.5, orbDamage: 10, respawn: 8 };
+const WISP = { hp: 30, alertRange: 8, orbitRange: 5.5, shotEvery: 2.2, orbSpeed: 6.5, orbDamage: 10, respawn: 8 };
 
 // ---------- loading ----------
 const manager = new THREE.LoadingManager();
@@ -105,7 +107,7 @@ function start() {
   const ENV_INTENSITY = 0.16;
 
   const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 160);
-  const cam = { pitch: 50, dist: 13, yaw: 0, yawTarget: 0, zoom: 1, shake: 0, focus: new THREE.Vector3() };
+  const cam = { pitch: 50, dist: 13, yaw: 0, yawTarget: 0, zoom: 1, shake: 0, focus: new THREE.Vector3(), auto: false, combat: 0, orbitPitch: 0 };
 
   // ---------- lights ----------
   scene.add(new THREE.HemisphereLight(0x34446e, 0x0c0a08, 0.12));
@@ -639,7 +641,7 @@ function start() {
   const glowTex = new THREE.CanvasTexture(radialCanvas(64, [[0, 'rgba(255,255,255,1)'], [0.3, 'rgba(255,255,255,0.35)'], [1, 'rgba(255,255,255,0)']]));
   const wispCore = glowMat(WISP_COL);
   const wisps = [];
-  [[-6, -7], [7, -6], [-8, 4], [8, 6], [0, 9]].forEach(([x, z], i) => {
+  [[-6, -8], [8, -7], [-10, 6], [10, 8], [2, 15]].forEach(([x, z], i) => {
     const group = new THREE.Group();
     const core = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 8), wispCore);
     const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: new THREE.Color(0.5, 1.4, 1.8),
@@ -701,8 +703,29 @@ function start() {
       }
     }
   });
-  window.addEventListener('pointermove', (e) => { pointer.x = e.clientX; pointer.y = e.clientY; });
-  window.addEventListener('pointerup', () => { mouseHeld = false; });
+  // WoW-style camera: hold the right mouse button and drag to swing the camera around and tilt it
+  let orbiting = null;
+  renderer.domElement.addEventListener('pointerdown', (e) => {
+    if (e.button === 2) orbiting = { x: e.clientX, y: e.clientY };
+  });
+  renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
+  window.addEventListener('pointermove', (e) => {
+    if (orbiting) {
+      const dx = e.clientX - orbiting.x;
+      const dy = e.clientY - orbiting.y;
+      cam.yaw -= dx * 0.006;
+      cam.yawTarget = cam.yaw;
+      cam.orbitPitch = THREE.MathUtils.clamp(cam.orbitPitch + dy * 0.15, -25, 35);
+      orbiting = { x: e.clientX, y: e.clientY };
+      return;   // the cursor is steering the camera, not aiming
+    }
+    pointer.x = e.clientX;
+    pointer.y = e.clientY;
+  });
+  window.addEventListener('pointerup', (e) => {
+    if (e.button === 2) orbiting = null;
+    else mouseHeld = false;
+  });
   window.addEventListener('blur', () => { mouseHeld = false; for (const k in keys) keys[k] = false; });
   const cooldowns = { q: 0, w: 0, e: 0, r: 0 };
   let buffered = null;   // a skill pressed while busy fires the moment the hero is free
@@ -716,6 +739,7 @@ function start() {
     if (k === '2') setLook('ink');
     if (k === '3') setLook('hd2d');
     if (k === '4') setLook('pixel');
+    if (k === '5') setLook('hybrid');
     keys[k] = true;
   });
   window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
@@ -885,7 +909,7 @@ function start() {
   const dofQuad = new FullScreenQuad(new THREE.ShaderMaterial({
     uniforms: {
       tColor: { value: inkTarget.texture }, tDepth: { value: inkTarget.depthTexture },
-      res: { value: new THREE.Vector2(W(), H()) }, near: { value: camera.near }, far: { value: camera.far }, focus: { value: 10 },
+      res: { value: new THREE.Vector2(W(), H()) }, near: { value: camera.near }, far: { value: camera.far }, focus: { value: 10 }, strength: { value: 1 },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -897,6 +921,7 @@ function start() {
       uniform float near;
       uniform float far;
       uniform float focus;
+      uniform float strength;
       varying vec2 vUv;
       float depthAt(vec2 uv) {
         float z = texture2D(tDepth, uv).x * 2.0 - 1.0;
@@ -905,7 +930,7 @@ function start() {
       void main() {
         // blur grows with distance from the focus plane: the miniature "tilt-shift" diorama look
         float d = depthAt(vUv);
-        float blur = clamp(abs(d - focus) / focus * 1.6 - 0.12, 0.0, 1.0) * 9.0;
+        float blur = clamp(abs(d - focus) / focus * 1.6 - 0.12, 0.0, 1.0) * 9.0 * strength;
         vec3 sum = texture2D(tColor, vUv).rgb;
         float total = 1.0;
         for (int i = 0; i < 16; i++) {
@@ -986,10 +1011,11 @@ function start() {
     if (hd2d) camera.layers.disable(1); else camera.layers.enable(1);
     heroSprite.visible = blob.visible = hd2d;
     if (hd2d) setPreset('low');
+    if (look === 'hybrid' && !cam.auto) setPreset('auto');
     document.querySelectorAll('[data-look]').forEach(b => b.classList.toggle('on', b.dataset.look === look));
   }
   function setPreset(name) {
-    Object.assign(cam, PRESETS[name]);
+    Object.assign(cam, { auto: false }, PRESETS[name]);
     camera.fov = PRESETS[name].fov;
     camera.updateProjectionMatrix();
     document.querySelectorAll('[data-preset]').forEach(b => b.classList.toggle('on', b.dataset.preset === name));
@@ -997,8 +1023,8 @@ function start() {
   document.querySelectorAll('[data-look]').forEach(b => b.addEventListener('click', () => setLook(b.dataset.look)));
   document.querySelectorAll('[data-preset]').forEach(b => b.addEventListener('click', () => setPreset(b.dataset.preset)));
   document.getElementById('panel').addEventListener('pointerdown', e => e.stopPropagation());
-  setPreset('arpg');
-  setLook(['ink', 'hd2d', 'pixel'].includes(params.get('look')) ? params.get('look') : 'real');
+  setPreset('auto');
+  setLook(['real', 'ink', 'hd2d', 'pixel'].includes(params.get('look')) ? params.get('look') : 'hybrid');
 
   // ---------- combat ----------
   let hitStopUntil = 0;
@@ -1324,8 +1350,17 @@ function start() {
     // camera
     cam.yaw += (cam.yawTarget - cam.yaw) * Math.min(1, dt * 8);
     cam.focus.lerp(new THREE.Vector3(hp.x, 1.0, hp.z), Math.min(1, dt * 9));
-    const pitch = THREE.MathUtils.degToRad(cam.pitch);
-    const dist = cam.dist * cam.zoom;
+    // auto camera: low and cinematic while exploring, rises to a tactical view when something is hunting you
+    let pitchDeg = cam.pitch;
+    let baseDist = cam.dist;
+    if (cam.auto) {
+      const engaged = orbs.length > 0 || wisps.some(w => w.state === 'alert' && w.group.position.distanceTo(hp) < 14);
+      cam.combat += ((engaged ? 1 : 0) - cam.combat) * Math.min(1, dt * (engaged ? 2.5 : 0.7));   // rise fast, settle slowly
+      pitchDeg = THREE.MathUtils.lerp(26, 50, cam.combat);
+      baseDist = THREE.MathUtils.lerp(9.5, 13.5, cam.combat);
+    }
+    const pitch = THREE.MathUtils.degToRad(THREE.MathUtils.clamp(pitchDeg + cam.orbitPitch, 10, 85));
+    const dist = baseDist * cam.zoom;
     camera.position.set(
       cam.focus.x + Math.sin(cam.yaw) * Math.cos(pitch) * dist,
       cam.focus.y + Math.sin(pitch) * dist,
@@ -1364,8 +1399,10 @@ function start() {
       renderer.render(scene, camera);
       renderer.setRenderTarget(null);
       inkQuad.render(renderer);
-    } else if (settings.look === 'hd2d') {
-      renderHeroSprite();
+    } else if (settings.look === 'hd2d' || settings.look === 'hybrid') {
+      if (settings.look === 'hd2d') renderHeroSprite();
+      dofQuad.material.uniforms.strength.value = settings.look === 'hd2d' ? 1 : 0.45;
+      hdBloom.strength = settings.look === 'hd2d' ? 1.1 : 0.85;
       renderer.setRenderTarget(inkTarget);
       renderer.render(scene, camera);
       dofQuad.material.uniforms.focus.value = camera.position.distanceTo(hero.holder.position);
