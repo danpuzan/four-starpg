@@ -60,6 +60,20 @@ Goal: subclasses that feel unique, not like WoW or PoE classes.
 - **Growth:** XP to next level = level x 10. Level up: +5 HP, +3 MP, +2 ATK, full heal.
 - **Save:** automatic, browser localStorage.
 
+## 3D quest test: "The First Star" (/proto3d-real/, 12/06)
+- **Quest:** Elder Lumen (camp, south) -> 3 star fragments (west clearing, ruins, east stones) -> sealed gate takes
+  them -> ravine -> arena -> the Hollow Warden boss -> the freed star rises -> back to Lumen.
+- **Guiding:** a cobbled road, side trails to the clearings, a quest tracker, and faint starlight motes that drift
+  toward the current goal (no minimap arrow). Open to roam, but the path leads.
+- **Aggro (WoW-style):** enemies notice you only within ~6-7 m; nearby packmates join; dragged >16 m from home they
+  evade, walk back and heal. Respawn after 45 s, only when you are far away. Healing is slow in combat and fast after 3 s out of it.
+- **Telegraphs:** red ground shapes fill up before a blow lands (hollow claw cone, boss cleave cone, boss leap circle).
+- **Boss:** 900 HP. Cleave, leaping slam, and at 50% a roar that summons 2 wisps and adds blood-orb volleys and faster attacks.
+  It resets if you leave the arena or die.
+- **Camera:** anything between the camera and the hero (trees, walls, columns, cliffs) dissolves in a dithered circle, so a free camera never loses the hero.
+- **Performance:** forest and ferns are instanced (1 draw call per batch); camera far plane ends at the fog; Quality
+  Low/Medium/High (resolution, shadows, glow/blur, particles); a "running slow?" hint after 5 s under 28 fps.
+
 ## Roadmap ideas
 1. Dan play-tests v0.2 feel; tune speeds, hit-stop, dash distance
 2. More Vanguard spells (Dan's ideas) and a boss
@@ -79,4 +93,7 @@ Goal: subclasses that feel unique, not like WoW or PoE classes.
 - 2026-12-06: Asset-pack test (KayKit) rejected as childish; Moonlit Ruins test (Poly Haven scans, one source) liked.
   Dan is between realistic + ARPG camera and HD-2D + low camera -> built "Hybrid" look + combat-aware auto camera
   (low while exploring, rises in fights) + WoW-style right-drag camera. Awaiting his verdict.
+- 2026-12-06: Dan prefers WoW-style aggro (small radius, packs, leashing) over being swarmed from far away.
+- 2026-12-06: Built the "First Star" quest test (Lumen, fragments, gate, Hollow Warden). Camera/style still open:
+  Dan likes Hybrid (E), and also HD-2D pixel hero in 3D for how big the world feels.
 - Next up (agreed): Diablo-style gear and rarity loot for the Vanguard.

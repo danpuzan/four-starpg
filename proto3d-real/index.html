@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Four-StaRPG Moonlit Ruins</title>
+  <title>Four-StaRPG The First Star</title>
   <style>
     html, body {
       margin: 0;
@@ -63,6 +63,23 @@
       font: 12px monospace;
       color: #8a8678;
     }
+    #tracker {
+      position: absolute;
+      top: 34px;
+      right: 14px;
+      max-width: 260px;
+      text-align: right;
+      text-shadow: 0 1px 3px #000;
+    }
+    #tracker .title {
+      font-size: 15px;
+      color: #d9c79b;
+      letter-spacing: 1px;
+    }
+    #tracker .obj {
+      font-size: 13px;
+      color: #e6e2d6;
+    }
     #overlay {
       position: absolute;
       inset: 0;
@@ -75,6 +92,10 @@
       color: #f1e3b5;
       text-shadow: 0 0 4px #000, 0 2px 2px #000;
       transform: translate(-50%, -50%);
+      white-space: nowrap;
+    }
+    .dmg.big {
+      font-size: 24px;
     }
     #hud {
       position: absolute;
@@ -127,6 +148,109 @@
       bottom: 0;
       background: rgba(0, 0, 0, 0.72);
     }
+    #dialog {
+      position: absolute;
+      left: 50%;
+      bottom: 100px;
+      transform: translateX(-50%);
+      width: min(620px, calc(100vw - 32px));
+      box-sizing: border-box;
+      padding: 14px 18px 10px;
+      background: rgba(8, 9, 16, 0.88);
+      border: 1px solid #6a5f45;
+      display: none;
+      cursor: pointer;
+    }
+    #dialog .who {
+      color: #d9c79b;
+      font-size: 14px;
+      letter-spacing: 1px;
+      margin-bottom: 4px;
+    }
+    #dialog .text {
+      font-size: 16px;
+      line-height: 1.5;
+    }
+    #dialog .hint {
+      margin-top: 6px;
+      font-size: 11px;
+      color: #8a8678;
+      text-align: right;
+    }
+    #prompt {
+      position: absolute;
+      left: 50%;
+      bottom: 100px;
+      transform: translateX(-50%);
+      padding: 4px 12px;
+      background: rgba(8, 9, 16, 0.75);
+      border: 1px solid #4a4436;
+      font-size: 13px;
+      color: #d9c79b;
+      display: none;
+    }
+    #toast {
+      position: absolute;
+      left: 50%;
+      top: 22%;
+      transform: translateX(-50%);
+      width: min(600px, calc(100vw - 32px));
+      text-align: center;
+      font-size: 18px;
+      color: #e6e2d6;
+      text-shadow: 0 0 6px #000, 0 2px 3px #000;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.4s;
+    }
+    #bossbar {
+      position: absolute;
+      left: 50%;
+      top: 14px;
+      transform: translateX(-50%);
+      width: min(460px, calc(100vw - 32px));
+      text-align: center;
+      display: none;
+      pointer-events: none;
+    }
+    #bossbar .name {
+      font-size: 15px;
+      letter-spacing: 2px;
+      color: #e0b4a0;
+      text-shadow: 0 1px 3px #000;
+    }
+    #bossbar .bar {
+      height: 10px;
+      margin-top: 4px;
+      background: #1a0a0a;
+      border: 1px solid #6a3a2a;
+    }
+    #bossbar .fill {
+      height: 100%;
+      background: linear-gradient(#b2382a, #5e130c);
+      transition: width 0.15s;
+    }
+    #title {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 34%;
+      text-align: center;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 1s;
+      text-shadow: 0 0 12px #000, 0 2px 4px #000;
+    }
+    #title .big {
+      font-size: clamp(26px, 6vw, 44px);
+      letter-spacing: 6px;
+      color: #e8c2ae;
+    }
+    #title .sub {
+      font-size: 15px;
+      letter-spacing: 3px;
+      color: #a89a88;
+    }
     #loading {
       position: absolute;
       inset: 0;
@@ -141,27 +265,38 @@
   <div id="loading">Loading scanned models... <span id="loadPct">0%</span></div>
   <div id="overlay"></div>
   <div id="panel">
-    <h1>Moonlit Ruins &mdash; one scene, four looks</h1>
-    <div><b>Click / hold</b> to move &middot; <b>Q</b> slash &middot; <b>W</b> starbolt &middot; <b>E</b> dash &middot; <b>R</b> nova</div>
-    <div class="small">Spells aim at the cursor. Right-drag: swing camera (WoW-style) &middot; Wheel: zoom &middot; Z / C: rotate &middot; 1-5: switch look &middot; H: hide this panel. Wisps haunt the ruins &mdash; dodge their orbs.</div>
+    <h1>The First Star &mdash; quest test</h1>
+    <div><b>Click / hold</b> to move &middot; <b>Q</b> slash &middot; <b>W</b> starbolt &middot; <b>E</b> dash &middot; <b>R</b> nova &middot; <b>F</b> talk</div>
+    <div class="small">Spells aim at the cursor. Right-drag: swing camera &middot; Wheel: zoom &middot; Z / C: rotate &middot; 1-5: look &middot; H: hide this panel.
+      Enemies only notice you up close, and give up if you lead them far from home. Red shapes on the ground = an attack is coming: get out or dash (E) through it.</div>
+    <div>Quality:
+      <button data-quality="low">Low (laptops)</button>
+      <button data-quality="medium">Medium</button>
+      <button data-quality="high">High</button>
+    </div>
     <div>Look:
-      <button data-look="hybrid">E: Hybrid (A + C)</button>
+      <button data-look="hybrid">E: Hybrid</button>
       <button data-look="real">A: Realistic</button>
-      <button data-look="ink">B: Ink &amp; wash</button>
-      <button data-look="hd2d">C: HD-2D (2.5D)</button>
-      <button data-look="pixel">D: Pixel 3D (2.5D)</button>
+      <button data-look="ink">B: Ink</button>
+      <button data-look="hd2d">C: HD-2D</button>
+      <button data-look="pixel">D: Pixel 3D</button>
     </div>
     <div>Camera:
       <button data-preset="auto">Auto (combat-aware)</button>
       <button data-preset="arpg">ARPG</button>
-      <button data-preset="mid">Mid</button>
-      <button data-preset="low">Low / cinematic</button>
+      <button data-preset="low">Low</button>
       <button data-preset="top">Top-down</button>
     </div>
-    <div class="small">Every model and texture is a photo-scan from Poly Haven (CC0, free). The wanderer is a code-built placeholder for your own hero.
+    <div class="small">Every model and texture is a photo-scan from Poly Haven (CC0, free). The wanderer, Elder Lumen and the enemies are code-built placeholders.
       <a href="../proto3d/">3D test v1</a> &middot; <a href="../index.html">2D game</a></div>
   </div>
   <div id="fps"></div>
+  <div id="tracker"><div class="title">The First Star</div><div class="obj"></div></div>
+  <div id="bossbar"><div class="name">THE HOLLOW WARDEN</div><div class="bar"><div class="fill"></div></div></div>
+  <div id="title"><div class="big"></div><div class="sub"></div></div>
+  <div id="toast"></div>
+  <div id="prompt">F / click: Talk</div>
+  <div id="dialog"><div class="who"></div><div class="text"></div><div class="hint">Click or press F to continue</div></div>
   <div id="hud">
     <div id="life"><div id="lifeFill"></div></div>
     <div class="slot" data-skill="q"><span class="key">Q</span>Slash<div class="cd"></div></div>

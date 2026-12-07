@@ -1,9 +1,8 @@
-// Four-StaRPG 3D tests A + B: "Moonlit Ruins".
-// A = realistic: photo-scanned CC0 models (Poly Haven), image-based night lighting from a real HDRI sky,
-//     shadows, fog, mist, glow and a film grade.
-// B = ink & wash: the same scene redrawn by a post-process shader as ink lines, cross-hatching and a
-//     watercolor wash on paper, with bright lights kept as spot color.
-// 1 world unit = 1 meter (scanned models come in real size). North = -Z.
+// Four-StaRPG 3D quest test: "The First Star".
+// One small region played start to finish: Elder Lumen at his campfire sends you after three star fragments,
+// the fragments open the sealed ruin gate, and the Hollow Warden guards the fallen star beyond it.
+// Art: photo-scanned CC0 models (Poly Haven) under real night-sky lighting, with switchable looks
+// (Hybrid, realistic, ink & wash, HD-2D pixel hero, pixel 3D). 1 world unit = 1 meter. North = -Z.
 
 import * as THREE from 'three';
 import { GLTFLoader } from '../lib3d/jsm/loaders/GLTFLoader.js';
@@ -21,18 +20,43 @@ const TEST_MODE = params.has('test');   // headless tests: drive frames with tim
 const PRESETS = {
   arpg: { pitch: 50, dist: 13, fov: 40 },
   low: { pitch: 17, dist: 8, fov: 38 },
-  mid: { pitch: 36, dist: 11.5, fov: 36 },
   auto: { pitch: 26, dist: 9.5, fov: 36, auto: true },   // low while exploring, rises to ARPG height in a fight
   top: { pitch: 80, dist: 16, fov: 40 },
 };
-const HERO = { speed: 5.2, maxHp: 100, regen: 3 };
+const QUALITY = {
+  low: { ratio: 0.75, shadows: false, post: false, dof: false, particles: 0.4 },
+  medium: { ratio: 1, shadows: true, shadowSize: 1024, post: true, dof: false, particles: 0.7 },
+  high: { ratio: Math.min(window.devicePixelRatio, 1.5), shadows: true, shadowSize: 2048, post: true, dof: true, particles: 1 },
+};
+const HERO = { speed: 5.2, maxHp: 100, regenCombat: 1, regenRest: 12, restDelay: 3 };
 const SKILLS = {
   q: { cooldown: 0.4, lock: 0.26, damage: 14, range: 2.6 },
   w: { cooldown: 0.5, lock: 0.22, damage: 18, speed: 18, range: 16 },
   e: { cooldown: 1.1, lock: 0.24, distance: 5.5 },
   r: { cooldown: 3, lock: 0.35, damage: 12, radius: 5 },
 };
-const WISP = { hp: 30, alertRange: 8, orbitRange: 5.5, shotEvery: 2.2, orbSpeed: 6.5, orbDamage: 10, respawn: 8 };
+// WoW-style aggro: enemies only notice you inside `aggro`, call packmates within `social`,
+// and give up (evade, heal to full) when dragged further than `leash` from home
+const ENEMY = {
+  wisp: { hp: 30, aggro: 7, social: 6, leash: 16, orbitRange: 5.5, shotEvery: 2.2, orbSpeed: 6.5, orbDamage: 10, respawn: 45, hitR: 0.5, hitY: 1.4 },
+  hollow: { hp: 46, aggro: 6, social: 6, leash: 16, speed: 3.4, reach: 1.9, windup: 0.55, damage: 12, attackEvery: 1.5, respawn: 45, hitR: 0.6, hitY: 1.0 },
+};
+const BOSS = { hp: 900, wake: 13.5, speed: 2.6, cleave: 28, slam: 32, orbDamage: 10 };
+
+// ---------- the map ----------
+const START = { x: 0, z: 35 };
+const CAMP = { x: 0.6, z: 30.5 };
+const LUMEN_POS = { x: -1.6, z: 30.2 };
+const RUINS = { x: 0, z: -1 };
+const WEST = { x: -13, z: 21 };
+const EAST = { x: 13.5, z: 11 };
+const GATE = { x: 0, z: -10 };
+const ARENA = { x: 0, z: -41, r: 12.5 };
+const STAR_POS = { x: 0, z: -48.5 };
+const BOUNDS = { minX: -19, maxX: 19, minZ: -54, maxZ: 40 };
+const SOUTH_PATH = [[0, 39], [0.6, 30], [-1.2, 22], [0.5, 14], [0, 7.5]];
+const NORTH_PATH = [[0, -10.5], [0.8, -18], [-0.6, -25], [0, -31]];
+const FRAGMENTS = [[-13.5, 22.3], [5.8, -7.6], [14, 12.6]];
 
 // ---------- loading ----------
 const manager = new THREE.LoadingManager();
@@ -79,14 +103,60 @@ manager.onLoad = () => {
 };
 manager.onError = (url) => console.error('failed to load ' + url);
 
+// small geometry helpers
+const v2 = (x, y) => new THREE.Vector2(x, y);
+const lathe = (points, segments) => new THREE.LatheGeometry(points.map(([x, y]) => v2(x, y)), segments);
+function hash3(x, y, z) {
+  return (Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453) % 1;
+}
+// roughen a smooth code-built shape so cloth and bark look ragged (same offset for vertices sharing a spot)
+function jitter(geo, amount) {
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = +pos.getX(i).toFixed(3);
+    const y = +pos.getY(i).toFixed(3);
+    const z = +pos.getZ(i).toFixed(3);
+    pos.setXYZ(i, x + hash3(x, y, z) * amount, y + hash3(y, z, x) * amount * 0.5, z + hash3(z, x, y) * amount);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+function distToPolyline(x, z, points) {
+  let best = Infinity;
+  for (let i = 0; i < points.length - 1; i++) {
+    const [ax, az] = points[i];
+    const [bx, bz] = points[i + 1];
+    const dx = bx - ax;
+    const dz = bz - az;
+    const t = THREE.MathUtils.clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz), 0, 1);
+    best = Math.min(best, Math.hypot(x - (ax + dx * t), z - (az + dz * t)));
+  }
+  return best;
+}
+const near = (x, z, p, r) => Math.hypot(x - p.x, z - p.z) < r;
+const pathDist = (x, z) => Math.min(distToPolyline(x, z, SOUTH_PATH), distToPolyline(x, z, NORTH_PATH));
+// where the forest leaves room: paths, side trails, clearings, the ruins, the ravine and the arena
+function openAt(x, z) {
+  if (pathDist(x, z) < 4.5) return true;
+  if (distToPolyline(x, z, [[0.5, 20], [WEST.x, WEST.z]]) < 2.6) return true;
+  if (distToPolyline(x, z, [[0.3, 15], [EAST.x, EAST.z]]) < 2.6) return true;
+  if (near(x, z, CAMP, 8) || near(x, z, RUINS, 14.5) || near(x, z, WEST, 6.5) || near(x, z, EAST, 6.5)) return true;
+  if (Math.abs(x) < 7 && z < -11 && z > -31) return true;
+  return near(x, z, ARENA, 12);
+}
+const inPlayArea = (x, z) => x > BOUNDS.minX - 1 && x < BOUNDS.maxX + 1 && z > BOUNDS.minZ && z < BOUNDS.maxZ + 1 &&
+  (z > -11.5 || Math.abs(x) < 8 || near(x, z, ARENA, ARENA.r + 1));
+
 function start() {
   document.getElementById('loading').remove();
 
   // ---------- renderer, scene, camera ----------
+  let quality = QUALITY[params.get('q')] || QUALITY.high;
+  let pixelRatio = quality.ratio;
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: TEST_MODE });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+  renderer.setPixelRatio(pixelRatio);
   renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.enabled = quality.shadows;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.outputEncoding = THREE.sRGBEncoding;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -106,14 +176,15 @@ function start() {
   pmrem.dispose();
   const ENV_INTENSITY = 0.16;
 
-  const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 160);
-  const cam = { pitch: 50, dist: 13, yaw: 0, yawTarget: 0, zoom: 1, shake: 0, focus: new THREE.Vector3(), auto: false, combat: 0, orbitPitch: 0 };
+  // far plane just past where the fog swallows everything: nothing beyond it is drawn at all
+  const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 90);
+  const cam = { pitch: 50, dist: 13, yaw: 0, yawTarget: 0, zoom: 1, shake: 0, focus: new THREE.Vector3(), auto: false, combat: 0, boss: 0, orbitPitch: 0 };
 
   // ---------- lights ----------
   scene.add(new THREE.HemisphereLight(0x34446e, 0x0c0a08, 0.12));
   const moon = new THREE.DirectionalLight(0x9db4ff, 1.25);
   moon.castShadow = true;
-  moon.shadow.mapSize.set(2048, 2048);
+  moon.shadow.mapSize.set(quality.shadowSize || 2048, quality.shadowSize || 2048);
   Object.assign(moon.shadow.camera, { left: -18, right: 18, top: 18, bottom: -18, near: 1, far: 70 });
   moon.shadow.camera.updateProjectionMatrix();
   moon.shadow.bias = -0.0005;
@@ -129,6 +200,52 @@ function start() {
     return light;
   }
 
+  // ---------- see-through circle ----------
+  // Anything standing between the camera and the hero (trees, walls, cliffs) dissolves in a soft dithered
+  // circle around him, so the camera can swing freely without the view ever being blocked.
+  const occ = {
+    occCenter: { value: new THREE.Vector2(0.5, 0.5) }, occDepth: { value: 0 }, occRadius: { value: 0.14 },
+    occAspect: { value: 1 }, occRes: { value: new THREE.Vector2(1, 1) },
+  };
+  const seeThroughDone = new WeakSet();
+  function seeThrough(material) {
+    if (seeThroughDone.has(material)) return material;
+    seeThroughDone.add(material);
+    material.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, occ);
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying float vOccDepth;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvOccDepth = -mvPosition.z;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>
+          varying float vOccDepth;
+          uniform vec2 occCenter;
+          uniform float occDepth;
+          uniform float occRadius;
+          uniform float occAspect;
+          uniform vec2 occRes;`)
+        .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+          if (occRadius > 0.0 && vOccDepth < occDepth) {
+            vec2 q = (gl_FragCoord.xy / occRes - occCenter) * vec2(occAspect, 1.0);
+            float fade = smoothstep(occRadius, occRadius * 0.55, length(q)) * smoothstep(0.0, 1.5, occDepth - vOccDepth);
+            vec2 cell = mod(floor(gl_FragCoord.xy), 2.0);
+            float threshold = (cell.x * 2.0 + cell.y + 0.5) / 4.0;
+            if (fade > threshold) discard;
+          }`);
+    };
+    material.customProgramCacheKey = () => 'seeThrough';
+    return material;
+  }
+  const heroView = new THREE.Vector3();
+  function updateOcclusion(width, height) {
+    heroView.set(hero.holder.position.x, 1.0, hero.holder.position.z).applyMatrix4(camera.matrixWorldInverse);
+    occ.occDepth.value = -heroView.z - 0.6;
+    heroView.set(hero.holder.position.x, 1.0, hero.holder.position.z).project(camera);
+    occ.occCenter.value.set(heroView.x * 0.5 + 0.5, heroView.y * 0.5 + 0.5);
+    occ.occAspect.value = width / height;
+    occ.occRes.value.set(width, height);
+  }
+
   // ---------- helpers for scanned models ----------
   const obstacles = [];   // { x, z, r } circles nothing can walk through
   function prepare(object) {
@@ -140,6 +257,7 @@ function start() {
       m.envMapIntensity = ENV_INTENSITY;
       if (m.map) m.map.anisotropy = 4;
       if (m.alphaTest > 0 || m.transparent) o.castShadow = m.alphaTest > 0;
+      seeThrough(m);
     });
     return object;
   }
@@ -169,8 +287,13 @@ function start() {
     }
     return object;
   }
+  // invisible wall: a row of collision circles (the forest or cliffs drawn on top of it sell it)
+  function barrier(x1, z1, x2, z2) {
+    const n = Math.ceil(Math.hypot(x2 - x1, z2 - z1) / 1.1);
+    for (let i = 0; i <= n; i++) obstacles.push({ x: x1 + (x2 - x1) * i / n, z: z1 + (z2 - z1) * i / n, r: 0.9 });
+  }
 
-  // ---------- ground: scanned forest floor, a mossy cobblestone plaza with soft edges ----------
+  // ---------- ground: scanned forest floor, cobbled paths and plazas with soft edges ----------
   function tiled(set, rx, ry) {
     const out = {};
     for (const [k, t] of Object.entries(set)) {
@@ -182,10 +305,11 @@ function start() {
     return out;
   }
   const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(110, 110),
-    new THREE.MeshStandardMaterial({ ...tiled(TEX.floor, 26, 26), color: 0x77776f, envMapIntensity: ENV_INTENSITY }),
+    new THREE.PlaneGeometry(100, 130),
+    new THREE.MeshStandardMaterial({ ...tiled(TEX.floor, 23, 30), color: 0x77776f, envMapIntensity: ENV_INTENSITY }),
   );
   ground.rotation.x = -Math.PI / 2;
+  ground.position.z = -7;
   ground.receiveShadow = true;
   scene.add(ground);
 
@@ -199,18 +323,22 @@ function start() {
     g.fillRect(0, 0, size, size);
     return c;
   }
-  const plaza = new THREE.Mesh(
-    new THREE.CircleGeometry(8.5, 64),
-    new THREE.MeshStandardMaterial({
-      ...tiled(TEX.cobble, 8, 8), color: 0xb8b4aa, envMapIntensity: ENV_INTENSITY, transparent: true,
-      alphaMap: new THREE.CanvasTexture(radialCanvas(256, [[0, '#fff'], [0.72, '#fff'], [1, '#000']])),
-      polygonOffset: true, polygonOffsetFactor: -2, depthWrite: false,
-    }),
-  );
-  plaza.rotation.x = -Math.PI / 2;
-  plaza.position.y = 0.01;
-  plaza.receiveShadow = true;
-  scene.add(plaza);
+  const softDisc = new THREE.CanvasTexture(radialCanvas(256, [[0, '#fff'], [0.72, '#fff'], [1, '#000']]));
+  function plazaAt(x, z, r) {
+    const mesh = new THREE.Mesh(
+      new THREE.CircleGeometry(r, 64),
+      new THREE.MeshStandardMaterial({
+        ...tiled(TEX.cobble, r, r), color: 0xb8b4aa, envMapIntensity: ENV_INTENSITY, transparent: true, alphaMap: softDisc,
+        polygonOffset: true, polygonOffsetFactor: -2, depthWrite: false,
+      }),
+    );
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(x, 0.01, z);
+    mesh.receiveShadow = true;
+    scene.add(mesh);
+  }
+  plazaAt(RUINS.x, RUINS.z + 1, 8.5);
+  plazaAt(ARENA.x, ARENA.z, 11);
   // fallen leaves drift over the plaza edge
   const leafRing = new THREE.Mesh(
     new THREE.RingGeometry(6.5, 11, 64),
@@ -225,10 +353,61 @@ function start() {
   leafRing.receiveShadow = true;
   scene.add(leafRing);
 
-  // ---------- ruins: mossy stone walls, broken columns, fallen blocks ----------
-  const stone = (w, h, d) => new THREE.MeshStandardMaterial({
-    ...tiled(TEX.wall, Math.max(w, d) / 2.2, h / 2.2), color: 0xa8a49a, envMapIntensity: ENV_INTENSITY,
+  // the old road: a strip of mossy cobbles that leads the eye (and the player) from camp to the arena
+  const edgeCanvas = document.createElement('canvas');
+  edgeCanvas.width = 64;
+  edgeCanvas.height = 4;
+  {
+    const g = edgeCanvas.getContext('2d');
+    const grad = g.createLinearGradient(0, 0, 64, 0);
+    grad.addColorStop(0, '#000');
+    grad.addColorStop(0.25, '#fff');
+    grad.addColorStop(0.75, '#fff');
+    grad.addColorStop(1, '#000');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 64, 4);
+  }
+  const roadMat = new THREE.MeshStandardMaterial({
+    ...tiled(TEX.cobble, 1, 1), color: 0x9a968c, envMapIntensity: ENV_INTENSITY, transparent: true,
+    alphaMap: new THREE.CanvasTexture(edgeCanvas), polygonOffset: true, polygonOffsetFactor: -2, depthWrite: false,
   });
+  function road(points, width) {
+    const curve = new THREE.CatmullRomCurve3(points.map(([x, z]) => new THREE.Vector3(x, 0, z)));
+    const steps = Math.ceil(curve.getLength() * 2);
+    const pos = [];
+    const uv = [];
+    const index = [];
+    let travelled = 0;
+    let last = null;
+    for (let i = 0; i <= steps; i++) {
+      const p = curve.getPointAt(i / steps);
+      const t = curve.getTangentAt(i / steps);
+      const side = new THREE.Vector3(-t.z, 0, t.x).multiplyScalar(width / 2);
+      if (last) travelled += p.distanceTo(last);
+      last = p;
+      pos.push(p.x - side.x, 0.012, p.z - side.z, p.x + side.x, 0.012, p.z + side.z);
+      uv.push(0, travelled / width, 1, travelled / width);
+      if (i > 0) {
+        const a = (i - 1) * 2;
+        index.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex(index);
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(geo, roadMat);
+    mesh.receiveShadow = true;
+    scene.add(mesh);
+  }
+  road(SOUTH_PATH, 2.6);
+  road(NORTH_PATH, 2.6);
+
+  // ---------- ruins: mossy stone walls, broken columns, fallen blocks ----------
+  const stone = (w, h, d) => seeThrough(new THREE.MeshStandardMaterial({
+    ...tiled(TEX.wall, Math.max(w, d) / 2.2, h / 2.2), color: 0xa8a49a, envMapIntensity: ENV_INTENSITY,
+  }));
   function block(x, y, z, w, h, d, rot = 0, collide = true) {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), stone(w, h, d));
     mesh.position.set(x, y + h / 2, z);
@@ -257,8 +436,13 @@ function start() {
       block(x + along * Math.cos(rot), height, z - along * Math.sin(rot), 0.6 + Math.random() * 0.8, h, 0.75, rot, false);
     }
   }
+  const columnMats = {};
   function column(x, z, height) {
-    const mat = new THREE.MeshStandardMaterial({ ...tiled(TEX.wall, 1.5, Math.max(1, height / 1.6)), color: 0x8e8e8a, envMapIntensity: ENV_INTENSITY });
+    const key = Math.round(height);
+    columnMats[key] = columnMats[key] || seeThrough(new THREE.MeshStandardMaterial({
+      ...tiled(TEX.wall, 1.5, Math.max(1, height / 1.6)), color: 0x8e8e8a, envMapIntensity: ENV_INTENSITY,
+    }));
+    const mat = columnMats[key];
     const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.42, height, 14), mat);
     shaft.position.set(x, height / 2 + 0.3, z);
     const base = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.3, 1.1), mat);
@@ -270,15 +454,23 @@ function start() {
     obstacles.push({ x, z, r: 0.6 });
   }
 
-  // north wall with the great door
-  const doorWallZ = -10;
-  brokenWall(-5.2, doorWallZ, 6, 4.2, 0);
-  brokenWall(5.2, doorWallZ, 6, 3.4, 0);
-  block(-1.9, 0, doorWallZ, 0.9, 5, 1.1, 0);
-  block(1.9, 0, doorWallZ, 0.9, 5, 1.1, 0);
-  block(0, 4.4, doorWallZ, 4.7, 0.9, 1.15, 0, false);
-  place('large_castle_door', 0, doorWallZ + 0.1, { height: 4.3, radius: 0 });
-  obstacles.push({ x: 0, z: doorWallZ, r: 1.4 });
+  // north wall with the great sealed gate
+  brokenWall(-5.2, GATE.z, 6, 4.2, 0);
+  brokenWall(5.2, GATE.z, 6, 3.4, 0);
+  block(-1.9, 0, GATE.z, 0.9, 5, 1.1, 0);
+  block(1.9, 0, GATE.z, 0.9, 5, 1.1, 0);
+  block(0, 4.4, GATE.z, 4.7, 0.9, 1.15, 0, false);
+  const door = place('large_castle_door', 0, GATE.z + 0.1, { height: 4.3, radius: 0 });
+  const doorBlock = { x: 0, z: GATE.z, r: 1.4 };
+  obstacles.push(doorBlock);
+  // three dark sockets over the gate wait for the star fragments
+  const socketMat = new THREE.MeshStandardMaterial({ color: 0x1a1c24, roughness: 0.4, metalness: 0.6, envMapIntensity: 0.5 });
+  const sockets = [-0.9, 0, 0.9].map((sx, i) => {
+    const m = new THREE.Mesh(new THREE.OctahedronGeometry(0.16), socketMat);
+    m.position.set(sx, i === 1 ? 4.95 : 4.75, GATE.z + 0.62);
+    scene.add(m);
+    return m;
+  });
   // side walls that have mostly collapsed
   brokenWall(-10.5, -5, 5, 2.6, Math.PI / 2 - 0.2);
   brokenWall(10.8, -4, 4, 1.8, Math.PI / 2 + 0.25);
@@ -300,72 +492,168 @@ function start() {
   warmLight(-0.85, 1.1, -2.95, 1.6, 7);
   place('Lantern_01', 0.85, -2.95, { height: 0.45, y: 0.7, collide: false });
   warmLight(0.85, 1.1, -2.95, 1.6, 7);
-
-  // the campfire, the warm heart of the scene
-  const FIRE_POS = new THREE.Vector3(3.2, 0, 2.6);
-  place('stone_fire_pit', FIRE_POS.x, FIRE_POS.z, { height: 0.45, radius: 0.9 });
-  const fireLight = warmLight(FIRE_POS.x, 1.2, FIRE_POS.z, 5.5, 16, 0xff7a2a);
-  fireLight.castShadow = false;
-
   place('treasure_chest', -3.2, -8.6, { height: 0.7, rot: 0.3 });
   place('Lantern_01', -4.4, -8.4, { height: 0.45, collide: false });
   warmLight(-4.4, 0.5, -8.4, 1.4, 6);
 
-  // the wild around the ruins
+  // Elder Lumen's camp at the south end of the road, the warm heart of the map
+  const FIRE_POS = new THREE.Vector3(CAMP.x + 1, 0, CAMP.z);
+  place('stone_fire_pit', FIRE_POS.x, FIRE_POS.z, { height: 0.45, radius: 0.9 });
+  const fireLight = warmLight(FIRE_POS.x, 1.2, FIRE_POS.z, 5.5, 16, 0xff7a2a);
+  fireLight.castShadow = false;
+  place('tree_stump_01', FIRE_POS.x + 2, FIRE_POS.z + 1.4, { height: 0.5, rot: 1 });
+  place('dead_tree_trunk_02', FIRE_POS.x + 0.4, FIRE_POS.z - 2.6, { scale: 0.7, rot: 0.1 });
+  place('Lantern_01', LUMEN_POS.x - 1.2, LUMEN_POS.z + 1.2, { height: 0.45, collide: false });
+  place('dry_branches_medium_01', FIRE_POS.x + 2.2, FIRE_POS.z - 1.2, { height: 0.5, rot: 2, collide: false });
+
+  // the wild along the road
   place('dead_tree_trunk', -11.5, 3, { scale: 1.4, rot: 0.6 });   // fallen logs
-  place('dead_tree_trunk_02', 12, -8, { scale: 1.1, rot: 2.1 });
   place('dead_tree_trunk', 12.5, 7.5, { scale: 1.2, rot: 4 });
+  place('dead_tree_trunk', -4.2, 17.5, { scale: 1.0, rot: 1.9 });
   place('tree_stump_01', -6.5, 10, { height: 0.8, rot: 1 });
   place('tree_stump_01', 9.5, 11, { height: 0.6, rot: 3 });
-  place('boulder_01', -13, -8, { height: 2.2, rot: 1.2 });
   place('boulder_01', 6, 13, { height: 1.4, rot: 4 });
+  place('boulder_01', -16, 18, { height: 2.0, rot: 2.2 });
+  place('boulder_01', 4.5, 26, { height: 1.2, rot: 0.4 });
   place('rock_moss_set_01', 13, 2, { scale: 0.55, rot: 0.5 });
-  place('rock_moss_set_02', -11, -13, { scale: 0.6, rot: 2 });
-  place('rock_moss_set_01', -4, 13.5, { scale: 0.45, rot: 3 });
-  place('rock_face_01', 16, -14, { height: 6, rot: -0.9, radius: 3 });
-  place('rock_face_01', -17, -15, { height: 7, rot: 0.8, radius: 3 });
+  place('rock_moss_set_01', -4.5, 13.5, { scale: 0.45, rot: 3 });
+  place('rock_moss_set_02', 16, 14.5, { scale: 0.5, rot: 1 });
+  place('rock_moss_set_02', -10.5, 25, { scale: 0.5, rot: 4 });
   place('dry_branches_medium_01', -5, 9, { height: 0.5, rot: 1, collide: false });
-  place('dry_branches_medium_01', 8.5, -9, { height: 0.5, rot: 2.5, collide: false });
+  place('dry_branches_medium_01', -12, 18.5, { height: 0.5, rot: 2.5, collide: false });
 
-  function scatter(id, count, minR, maxR, hMin, hMax) {
-    let placed = 0;
-    for (let tries = 0; placed < count && tries < count * 20; tries++) {
-      const a = Math.random() * Math.PI * 2;
-      const d = minR + Math.random() * (maxR - minR);
-      const x = Math.cos(a) * d;
-      const z = Math.sin(a) * d;
-      if (obstacles.some(o => Math.hypot(o.x - x, o.z - z) < o.r + 0.6)) continue;
-      place(id, x, z, { height: hMin + Math.random() * (hMax - hMin), rot: Math.random() * 6, collide: false });
-      placed++;
-    }
+  // north of the gate: a ravine between cliffs, then the arena of the fallen star
+  place('rock_face_01', 13.5, -14, { height: 6, rot: -0.9, collide: false });
+  place('rock_face_01', -13.5, -14.5, { height: 7, rot: 0.8, collide: false });
+  place('rock_face_01', -9.8, -20, { height: 6.5, rot: 1.6, collide: false });
+  place('rock_face_01', 10, -25, { height: 7, rot: -1.5, collide: false });
+  place('rock_face_01', -10.5, -28.5, { height: 6, rot: 1.4, collide: false });
+  place('rock_face_01', 9.5, -17, { height: 5, rot: -1.7, collide: false });
+  place('rock_face_01', -9, -53, { height: 8, rot: 0.3, collide: false });
+  place('rock_face_01', 10, -52, { height: 7.5, rot: -0.4, collide: false });
+  place('dead_tree_trunk_02', -4.6, -15, { scale: 0.9, rot: 0.3 });
+  place('boulder_01', 5, -22.5, { height: 1.3, rot: 1 });
+  place('dry_branches_medium_01', -3.5, -26, { height: 0.5, rot: 0.7, collide: false });
+  // the arena: a ring of broken columns around the crater where the star fell
+  for (let i = 0; i < 9; i++) {
+    const a = (i / 9) * Math.PI * 2 + 0.35;
+    if (Math.cos(a) > 0.8) continue;   // leave the south side open as the entrance
+    column(ARENA.x + Math.sin(a) * 10.2, ARENA.z + Math.cos(a) * 10.2, [4.2, 1.6, 3.1, 0.9, 5.0, 2.4, 1.2, 3.6, 2.0][i]);
   }
-  scatter('fern_02', 45, 8.5, 22, 0.5, 1.0);
-  scatter('shrub_02', 10, 11, 22, 0.7, 1.2);
+  place('rock_moss_set_01', STAR_POS.x - 2.2, STAR_POS.z + 0.5, { scale: 0.5, rot: 0.2 });
+  place('rock_moss_set_02', STAR_POS.x + 2.1, STAR_POS.z - 0.6, { scale: 0.5, rot: 2.6 });
+  place('boulder_01', STAR_POS.x + 0.4, STAR_POS.z - 2.4, { height: 1.1, rot: 1.2 });
 
-  // a wall of dark firs fading into the fog (code-built silhouettes: the scanned trees are film-sized)
+  // invisible walls under the forest and cliffs: nobody walks around the gate
+  barrier(BOUNDS.minX, -11.6, -8.3, -11.6);
+  barrier(8.3, -11.6, BOUNDS.maxX, -11.6);
+  barrier(-7.5, -11.6, -7.5, -30.5);
+  barrier(7.5, -11.6, 7.5, -30.5);
+  for (let i = 0; i < 64; i++) {
+    const a = (i / 64) * Math.PI * 2;
+    const x = ARENA.x + Math.sin(a) * ARENA.r;
+    const z = ARENA.z + Math.cos(a) * ARENA.r;
+    if (Math.cos(a) > 0 && Math.abs(x) < 4.2) continue;   // the entrance from the ravine
+    obstacles.push({ x, z, r: 0.9 });
+  }
+
+  // ---------- the forest: dark firs, drawn as two instanced batches (one draw call each, any number of trees) ----------
   const firParts = [];
-  for (let i = 0; i < 4; i++) {
-    const r = 1.5 - i * 0.32;
-    const cone = new THREE.ConeGeometry(r, 2.2, 7);
-    cone.translate(0, 1.6 + i * 1.25, 0);
+  const firDark = new THREE.Color(0x020403);
+  const firTip = new THREE.Color(0x0b130f);
+  for (let i = 0; i < 6; i++) {
+    const r = 1.55 - i * 0.24;
+    const cone = jitter(new THREE.ConeGeometry(r, 1.7, 9, 2), 0.12).toNonIndexed();
+    cone.translate(0, 1.2 + i * 0.85, 0);
     firParts.push(cone);
   }
-  const trunk = new THREE.CylinderGeometry(0.12, 0.18, 1.6, 6);
+  const trunk = new THREE.CylinderGeometry(0.1, 0.17, 1.6, 6).toNonIndexed();
   trunk.translate(0, 0.8, 0);
   firParts.push(trunk);
-  const firGeo = mergeBufferGeometries(firParts.map(g => g.toNonIndexed()));
-  const firCount = 150;
-  const firs = new THREE.InstancedMesh(firGeo, new THREE.MeshStandardMaterial({ color: 0x0d1712, roughness: 1, envMapIntensity: 0.2 }), firCount);
-  const m4 = new THREE.Matrix4();
-  for (let i = 0; i < firCount; i++) {
-    const a = Math.random() * Math.PI * 2;
-    const d = 23 + Math.random() * 20;
-    const s = 1.2 + Math.random() * 1.4;
-    m4.compose(new THREE.Vector3(Math.cos(a) * d, 0, Math.sin(a) * d),
-      new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.random() * 6, 0)), new THREE.Vector3(s, s * (0.9 + Math.random() * 0.5), s));
-    firs.setMatrixAt(i, m4);
+  for (const part of firParts) {
+    // darker deep inside the tree, lighter at the branch tips
+    const pos = part.attributes.position;
+    const colors = [];
+    const c = new THREE.Color();
+    for (let i = 0; i < pos.count; i++) {
+      const radial = Math.hypot(pos.getX(i), pos.getZ(i));
+      c.copy(firDark).lerp(firTip, THREE.MathUtils.clamp(radial / 1.2 + pos.getY(i) / 14, 0, 1));
+      colors.push(c.r, c.g, c.b);
+    }
+    part.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    part.deleteAttribute('uv');
   }
-  scene.add(firs);
+  const firGeo = mergeBufferGeometries(firParts);
+  const firMat = seeThrough(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, envMapIntensity: 0.25 }));
+  const nearFirs = [];
+  const farFirs = [];
+  for (let gx = -46; gx <= 46; gx += 2.6) {
+    for (let gz = -80; gz <= 62; gz += 2.6) {
+      const x = gx + (Math.random() - 0.5) * 2.2;
+      const z = gz + (Math.random() - 0.5) * 2.2;
+      if (openAt(x, z)) continue;
+      const inside = inPlayArea(x, z);
+      if (Math.random() > (inside ? 0.45 : 0.7)) continue;
+      if (inside && obstacles.some(o => Math.hypot(o.x - x, o.z - z) < o.r + 1)) continue;
+      const s = inside ? 0.9 + Math.random() * 0.7 : 1.1 + Math.random() * 1.3;
+      (Math.hypot(x, z - (-7)) < 60 ? nearFirs : farFirs).push({ x, z, s });
+      if (inside) obstacles.push({ x, z, r: 0.55 });
+    }
+  }
+  function firBatch(list, shadows) {
+    const mesh = new THREE.InstancedMesh(firGeo, firMat, list.length);
+    const m4 = new THREE.Matrix4();
+    list.forEach(({ x, z, s }, i) => {
+      m4.compose(new THREE.Vector3(x, 0, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.random() * 6, 0)),
+        new THREE.Vector3(s, s * (0.9 + Math.random() * 0.5), s));
+      mesh.setMatrixAt(i, m4);
+    });
+    mesh.castShadow = shadows;
+    mesh.receiveShadow = shadows;
+    mesh.frustumCulled = false;   // instances spread far beyond the base tree's bounds
+    scene.add(mesh);
+  }
+  firBatch(nearFirs, true);
+  firBatch(farFirs, false);
+
+  // ferns and shrubs: each scanned model holds four variants; each variant becomes one instanced batch
+  function scatterInstanced(id, count, hMin, hMax, accept) {
+    const variants = [];
+    models[id].updateMatrixWorld(true);
+    models[id].traverse((o) => {
+      if (!o.isMesh) return;
+      const geo = o.geometry.clone();
+      geo.computeBoundingBox();
+      const box = geo.boundingBox;
+      geo.translate(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2);
+      o.material.envMapIntensity = ENV_INTENSITY;
+      variants.push({ geo, material: o.material, height: box.max.y - box.min.y, spots: [] });
+    });
+    for (let tries = 0, placed = 0; placed < count && tries < count * 30; tries++) {
+      const x = BOUNDS.minX + Math.random() * (BOUNDS.maxX - BOUNDS.minX);
+      const z = BOUNDS.minZ + Math.random() * (BOUNDS.maxZ - BOUNDS.minZ);
+      if (!inPlayArea(x, z) || !accept(x, z)) continue;
+      if (obstacles.some(o => Math.hypot(o.x - x, o.z - z) < o.r + 0.4)) continue;
+      variants[placed % variants.length].spots.push({ x, z, h: hMin + Math.random() * (hMax - hMin) });
+      placed++;
+    }
+    const m4 = new THREE.Matrix4();
+    for (const v of variants) {
+      const mesh = new THREE.InstancedMesh(v.geo, v.material, v.spots.length);
+      v.spots.forEach(({ x, z, h }, i) => {
+        const s = h / v.height;
+        m4.compose(new THREE.Vector3(x, 0, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.random() * 6, 0)), new THREE.Vector3(s, s, s));
+        mesh.setMatrixAt(i, m4);
+      });
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      scene.add(mesh);
+    }
+  }
+  const offRoad = (x, z) => pathDist(x, z) > 2.2 && !near(x, z, RUINS, 8) && !near(x, z, ARENA, 10.5) && !near(x, z, CAMP, 4);
+  scatterInstanced('fern_02', 260, 0.5, 1.0, offRoad);
+  scatterInstanced('shrub_02', 60, 0.7, 1.2, (x, z) => offRoad(x, z) && !openAt(x, z));
 
   // ---------- mist and moonbeams ----------
   function mistCanvas() {
@@ -392,6 +680,8 @@ function start() {
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     return t;
   }
+  // the mist layers follow the hero in whole texture tiles, so they cover any size of map without sliding
+  const MIST_TILE = 70 / 3;
   const mists = [];
   for (let i = 0; i < 4; i++) {
     const tex = mistCanvas();
@@ -425,7 +715,7 @@ function start() {
   }
   const beamTex = new THREE.CanvasTexture(beamCanvas);
   const beams = [];
-  [[-3, -6, 2.6], [5, 1, 3.4], [-6, 4, 2.2]].forEach(([x, z, w]) => {
+  [[-3, -6, 2.6], [5, 1, 3.4], [-6, 4, 2.2], [-12, 21, 2.4], [13, 11, 2.2], [2, -38, 3.2], [-1, 24, 2]].forEach(([x, z, w]) => {
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, 16), new THREE.MeshBasicMaterial({
       map: beamTex, color: 0x9fb8ff, transparent: true, opacity: 0.07, blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
     }));
@@ -442,11 +732,9 @@ function start() {
   const steel = new THREE.MeshStandardMaterial({ color: 0xb8c0cc, metalness: 1, roughness: 0.28, envMapIntensity: 1.2 });
   const eyeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.7, 2.6, 3.2), toneMapped: false });
 
-  const hero = { holder: new THREE.Group(), body: new THREE.Group(), hp: HERO.maxHp, target: null, lockUntil: 0, dodge: null, dead: false, swing: 0 };
+  const hero = { holder: new THREE.Group(), body: new THREE.Group(), hp: HERO.maxHp, target: null, lockUntil: 0, dodge: null, dead: false, swing: 0, wantTalk: false };
   {
-    const cloak = new THREE.Mesh(new THREE.LatheGeometry([
-      new THREE.Vector2(0.001, 0), new THREE.Vector2(0.44, 0.02), new THREE.Vector2(0.4, 0.45), new THREE.Vector2(0.31, 0.95),
-      new THREE.Vector2(0.24, 1.22), new THREE.Vector2(0.15, 1.36), new THREE.Vector2(0.001, 1.38)], 20), cloth);
+    const cloak = new THREE.Mesh(lathe([[0.001, 0], [0.44, 0.02], [0.4, 0.45], [0.31, 0.95], [0.24, 1.22], [0.15, 1.36], [0.001, 1.38]], 20), cloth);
     cloak.scale.z = 0.8;
     const hood = new THREE.Mesh(new THREE.SphereGeometry(0.2, 18, 14), cloth);
     hood.position.set(0, 1.5, -0.02);
@@ -484,7 +772,7 @@ function start() {
     hero.body.traverse(o => { if (o.isMesh && o.material !== eyeMat) o.castShadow = true; });
     hero.body.traverse(o => o.layers.set(1));   // layer 1 = the hero, so HD-2D can draw him separately
     hero.holder.add(hero.body);
-    hero.holder.position.set(0, 0, 3);
+    hero.holder.position.set(START.x, 0, START.z);
     hero.holder.rotation.y = Math.PI;
     scene.add(hero.holder);
   }
@@ -531,6 +819,7 @@ function start() {
   for (let i = 0; i < MAX_PARTICLES; i++) particles.push({ life: 0 });
   let nextParticle = 0;
   function emit(p) {
+    if (quality.particles < 1 && Math.random() > quality.particles) return;   // lower quality = fewer sparks
     const slot = particles[nextParticle];
     nextParticle = (nextParticle + 1) % MAX_PARTICLES;
     Object.assign(slot, {
@@ -579,7 +868,11 @@ function start() {
   const STAR = [1.6, 2.6, 4.0];
   const WISP_COL = [0.9, 2.4, 3.0];
   const HEX = [2.6, 0.7, 3.2];
+  const BLOOD_HEX = [3.2, 0.45, 0.3];
+  const ASH = [0.9, 0.25, 0.22];
+  const DUST = [0.55, 0.5, 0.45];
   const FIREFLY = [1.8, 2.4, 0.9];
+  const GUIDE = [0.6, 1.0, 1.7];
 
   // ---------- reusable flash lights (fixed count avoids shader recompile stutter) ----------
   const flashLights = [];
@@ -596,7 +889,7 @@ function start() {
     Object.assign(f, { until: clock.elapsedTime + seconds, from: intensity, span: seconds });
   }
 
-  // ---------- skill visuals ----------
+  // ---------- skill visuals and attack warnings ----------
   const fxMeshes = [];
   function addFx(mesh, life, grow, radius) {
     scene.add(mesh);
@@ -606,19 +899,19 @@ function start() {
     return new THREE.MeshBasicMaterial({ color: new THREE.Color(...color), transparent: true, opacity: 1,
       blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
   }
-  function arcFx(x, z, angle) {
-    const mesh = new THREE.Mesh(new THREE.RingGeometry(1.0, 2.5, 28, 1, -Math.PI * 0.45, Math.PI * 0.9), glowMat([2.4, 2.8, 3.4]));
+  function arcFx(x, z, angle, color = [2.4, 2.8, 3.4], inner = 1.0, outer = 2.5, y = 0.95) {
+    const mesh = new THREE.Mesh(new THREE.RingGeometry(inner, outer, 28, 1, -Math.PI * 0.45, Math.PI * 0.9), glowMat(color));
     mesh.rotation.x = -Math.PI / 2;
     mesh.rotation.z = angle - Math.PI / 2;
-    mesh.position.set(x, 0.95, z);
+    mesh.position.set(x, y, z);
     addFx(mesh, 0.16, 0.25, 0);
   }
-  function ringFx(x, z, radius, color) {
+  function ringFx(x, z, radius, color, life = 0.45) {
     const mesh = new THREE.Mesh(new THREE.RingGeometry(0.85, 1, 64), glowMat(color));
     mesh.rotation.x = -Math.PI / 2;
     mesh.position.set(x, 0.1, z);
     mesh.scale.setScalar(0.3);
-    addFx(mesh, 0.45, 0, radius);
+    addFx(mesh, life, 0, radius);
   }
   function updateFx(dt) {
     for (let i = fxMeshes.length - 1; i >= 0; i--) {
@@ -636,31 +929,37 @@ function start() {
       }
     }
   }
-
-  // ---------- wisps: restless spirits that circle the ruins and spit hex orbs ----------
-  const glowTex = new THREE.CanvasTexture(radialCanvas(64, [[0, 'rgba(255,255,255,1)'], [0.3, 'rgba(255,255,255,0.35)'], [1, 'rgba(255,255,255,0)']]));
-  const wispCore = glowMat(WISP_COL);
-  const wisps = [];
-  [[-6, -8], [8, -7], [-10, 6], [10, 8], [2, 15]].forEach(([x, z], i) => {
+  // a red shape on the ground that fills up until the blow lands: the player's cue to move or dash
+  function telegraph(kind, x, z, angle, radius, halfAngle = 0) {
+    const geo = kind === 'circle' ? new THREE.CircleGeometry(radius, 48) : new THREE.RingGeometry(0.01, radius, 32, 1, -halfAngle, halfAngle * 2);
+    const edge = new THREE.Mesh(geo, glowMat([1.3, 0.18, 0.1]));
+    edge.material.opacity = 0.3;
+    const fill = new THREE.Mesh(geo, glowMat([1.9, 0.3, 0.14]));
+    fill.material.opacity = 0.5;
+    fill.scale.setScalar(0.01);
+    fill.position.y = 0.005;
     const group = new THREE.Group();
-    const core = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 8), wispCore);
-    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: new THREE.Color(0.5, 1.4, 1.8),
-      blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false }));
-    halo.scale.setScalar(1.6);
-    group.add(core, halo);
-    group.position.set(x, 1.4, z);
+    for (const m of [edge, fill]) {
+      m.rotation.x = -Math.PI / 2;
+      m.rotation.z = angle - Math.PI / 2;
+      group.add(m);
+    }
+    group.position.set(x, 0.06, z);
     scene.add(group);
-    wisps.push({ group, halo, anchor: new THREE.Vector3(x, 1.4, z), hp: WISP.hp, state: 'drift', seed: i * 1.7,
-      nextShot: 0, deadUntil: 0, flashUntil: 0 });
-  });
-  const orbs = [];
-  const orbMat = glowMat(HEX);
-  const orbGeo = new THREE.SphereGeometry(0.16, 10, 8);
-  const bolts = [];
-  const boltMat = glowMat(STAR);
-  const boltGeo = new THREE.SphereGeometry(0.18, 10, 8);
+    return {
+      group,
+      set(progress) { fill.scale.setScalar(Math.max(0.01, progress)); },
+      aim(a) { edge.rotation.z = fill.rotation.z = a - Math.PI / 2; },
+      remove() {
+        scene.remove(group);
+        geo.dispose();
+        edge.material.dispose();
+        fill.material.dispose();
+      },
+    };
+  }
 
-  // ---------- overlay: damage numbers ----------
+  // ---------- overlay: damage numbers, toasts, dialogue, boss bar ----------
   const overlay = document.getElementById('overlay');
   const tmpV = new THREE.Vector3();
   function toScreen(x, y, z) {
@@ -668,14 +967,349 @@ function start() {
     return { x: (tmpV.x * 0.5 + 0.5) * window.innerWidth, y: (-tmpV.y * 0.5 + 0.5) * window.innerHeight };
   }
   const numbers = [];
-  function damageNumber(x, y, z, amount, color = '#f1e3b5') {
+  function damageNumber(x, y, z, amount, color = '#f1e3b5', big = false) {
     const el = document.createElement('div');
-    el.className = 'dmg';
+    el.className = big ? 'dmg big' : 'dmg';
     el.textContent = amount;
     el.style.color = color;
     overlay.appendChild(el);
     numbers.push({ el, x, y, z, life: 0.8 });
   }
+  const toastEl = document.getElementById('toast');
+  let toastTimer = 0;
+  function toast(text, seconds = 3.5) {
+    toastEl.textContent = text;
+    toastEl.style.opacity = 1;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toastEl.style.opacity = 0; }, seconds * 1000);
+  }
+  const titleEl = document.getElementById('title');
+  function showTitle(big, sub, seconds = 3.5) {
+    titleEl.querySelector('.big').textContent = big;
+    titleEl.querySelector('.sub').textContent = sub;
+    titleEl.style.opacity = 1;
+    setTimeout(() => { titleEl.style.opacity = 0; }, seconds * 1000);
+  }
+  const bossBar = document.getElementById('bossbar');
+  const promptEl = document.getElementById('prompt');
+  const dialogEl = document.getElementById('dialog');
+  let dialog = null;
+  function openDialog(who, lines, onDone) {
+    dialog = { who, lines, i: 0, onDone };
+    hero.target = null;
+    mouseHeld = false;
+    dialogEl.style.display = 'block';
+    showLine();
+  }
+  function showLine() {
+    dialogEl.querySelector('.who').textContent = dialog.who;
+    dialogEl.querySelector('.text').textContent = dialog.lines[dialog.i];
+  }
+  function advanceDialog() {
+    dialog.i++;
+    if (dialog.i < dialog.lines.length) return showLine();
+    const done = dialog.onDone;
+    dialog = null;
+    dialogEl.style.display = 'none';
+    if (done) done();
+  }
+  dialogEl.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    advanceDialog();
+  });
+
+  // ---------- Elder Lumen: the old star-watcher who sends you north ----------
+  const lumen = { root: new THREE.Group(), body: new THREE.Group() };
+  {
+    const robeMat = new THREE.MeshStandardMaterial({ color: 0x1d2436, roughness: 0.95, envMapIntensity: 0.35 });
+    const beardMat = new THREE.MeshStandardMaterial({ color: 0x9d9a94, roughness: 1, envMapIntensity: 0.3 });
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x3a2a1c, roughness: 0.9, envMapIntensity: 0.3 });
+    const robe = new THREE.Mesh(jitter(lathe([[0.001, 0], [0.42, 0.02], [0.36, 0.5], [0.28, 1.05], [0.22, 1.35], [0.14, 1.5], [0.001, 1.52]], 16), 0.02), robeMat);
+    robe.scale.z = 0.85;
+    const hood = new THREE.Mesh(new THREE.SphereGeometry(0.19, 16, 12), robeMat);
+    hood.position.set(0, 1.62, -0.02);
+    hood.scale.set(1, 1.1, 1.1);
+    const hoodTip = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.6, 12), robeMat);
+    hoodTip.position.set(0, 1.86, -0.14);
+    hoodTip.rotation.x = -0.55;
+    const face = new THREE.Mesh(new THREE.CircleGeometry(0.11, 16), new THREE.MeshBasicMaterial({ color: 0x050403 }));
+    face.position.set(0, 1.6, 0.19);
+    const eyes = [-0.04, 0.04].map((ex) => {
+      const e = new THREE.Mesh(new THREE.SphereGeometry(0.014, 6, 5), new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 1.7, 0.8), toneMapped: false }));
+      e.position.set(ex, 1.62, 0.2);
+      return e;
+    });
+    const beard = new THREE.Mesh(jitter(new THREE.ConeGeometry(0.11, 0.55, 8), 0.02), beardMat);
+    beard.position.set(0, 1.3, 0.18);
+    beard.rotation.x = Math.PI + 0.15;
+    const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 0.55, 8), robeMat);
+    sleeve.position.set(0.3, 1.12, 0.12);
+    sleeve.rotation.z = 0.6;
+    const staff = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.035, 2.1, 6), woodMat);
+    staff.position.set(0.45, 1.05, 0.15);
+    const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.09), glowMat([1.4, 2.2, 3.4]));
+    crystal.position.set(0.45, 2.18, 0.15);
+    lumen.crystal = crystal;
+    lumen.body.add(robe, hood, hoodTip, face, ...eyes, beard, sleeve, staff, crystal);
+    lumen.body.traverse(o => { if (o.isMesh && o.material.isMeshStandardMaterial) o.castShadow = true; });
+    lumen.root.add(lumen.body);
+    lumen.root.position.set(LUMEN_POS.x, 0, LUMEN_POS.z);
+    lumen.root.rotation.y = Math.PI / 2;   // gazing into the fire
+    scene.add(lumen.root);
+    obstacles.push({ x: LUMEN_POS.x, z: LUMEN_POS.z, r: 0.5 });
+  }
+
+  // ---------- the quest ----------
+  const quest = { stage: 0, fragments: 0, gateWarned: false };
+  // stage 0 talk to Lumen, 1 gather fragments, 2 bring them to the gate, 3 slay the guardian, 4 return to Lumen, 5 done
+  const glowTex = new THREE.CanvasTexture(radialCanvas(64, [[0, 'rgba(255,255,255,1)'], [0.3, 'rgba(255,255,255,0.35)'], [1, 'rgba(255,255,255,0)']]));
+  function halo(color, size) {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: new THREE.Color(...color),
+      blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false }));
+    s.scale.setScalar(size);
+    return s;
+  }
+  const fragmentMat = glowMat(STAR);
+  const fragments = FRAGMENTS.map(([x, z], i) => {
+    const group = new THREE.Group();
+    const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.2), fragmentMat);
+    shard.scale.y = 1.6;
+    group.add(shard, halo([0.6, 1.0, 1.6], 1.8));
+    group.position.set(x, 1.0, z);
+    scene.add(group);
+    return { group, shard, taken: false, seed: i * 2.1 };
+  });
+  function lumenLines() {
+    switch (quest.stage) {
+      case 0: return [
+        'Ah... a traveler, walking under a sky missing four stars.',
+        'One of them fell beyond the old ruins to the north. Something tall and hollow has made a nest of its light.',
+        'The ruin gate answers only to starlight. When the star struck, three fragments scattered: one west in the clearing, one among the ruins, one east past the stones.',
+        'Gather them and open the gate. And whatever guards the star... do not let it see you hesitate.',
+      ];
+      case 1: return [
+        `${quest.fragments} of 3 fragments. The others still glimmer out there. Follow the starlight.`,
+        'Rest by the fire a moment... there. Your wounds are mended.',
+      ];
+      case 2: return ['All three! Bring them to the sealed gate in the north wall of the ruins.'];
+      case 3: return ['The gate stands open. I can feel it stirring from here... go carefully.'];
+      case 4: return [
+        'The star... it rises! I watched it climb from here.',
+        'One of four shines again. The others fell far from this forest. Your road is only beginning.',
+        '(This is the end of the test quest. Thank you for playing!)',
+      ];
+      default: return ['The first star shines again. Three more are lost somewhere beyond these woods.'];
+    }
+  }
+  function talkToLumen() {
+    openDialog('Elder Lumen', lumenLines(), () => {
+      if (quest.stage === 0) quest.stage = 1;
+      else if (quest.stage === 4) quest.stage = 5;
+      hero.hp = HERO.maxHp;
+    });
+  }
+  function objective() {
+    switch (quest.stage) {
+      case 0: return 'Speak with Elder Lumen at the campfire';
+      case 1: return `Gather the star fragments (${quest.fragments}/3)`;
+      case 2: return 'Bring the fragments to the sealed gate';
+      case 3: return boss.state === 'dead' ? '' : 'Slay what guards the fallen star';
+      case 4: return 'Return to Elder Lumen';
+      default: return 'Complete: the first star shines again';
+    }
+  }
+  // where the guiding starlight points
+  function objectivePos() {
+    if (quest.stage === 0 || quest.stage === 4) return LUMEN_POS;
+    if (quest.stage === 1) {
+      const hp = hero.holder.position;
+      let best = null;
+      for (const f of fragments) {
+        if (!f.taken && (!best || f.group.position.distanceTo(hp) < best.group.position.distanceTo(hp))) best = f;
+      }
+      return best ? { x: best.group.position.x, z: best.group.position.z } : null;
+    }
+    if (quest.stage === 2) return { x: GATE.x, z: GATE.z + 1.5 };
+    if (quest.stage === 3) return { x: ARENA.x, z: ARENA.z };
+    return null;
+  }
+  const gate = { opening: false, start: 0, baseY: door.position.y, inserted: 0 };
+
+  // ---------- enemies ----------
+  const hollowSkin = new THREE.MeshStandardMaterial({ color: 0x141217, roughness: 1, envMapIntensity: 0.25 });
+  const hollowDark = new THREE.MeshStandardMaterial({ color: 0x08070a, roughness: 1, envMapIntensity: 0.2 });
+  const boneMat = new THREE.MeshStandardMaterial({ color: 0x8c8274, roughness: 0.8, envMapIntensity: 0.4 });
+  const redEyeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 0.55, 0.25), toneMapped: false });
+  const hollowRobeGeo = jitter(lathe([[0.001, 0], [0.4, 0.02], [0.3, 0.35], [0.34, 0.6], [0.26, 0.95], [0.33, 1.12], [0.18, 1.26], [0.001, 1.28]], 9), 0.05);
+  function buildHollow() {
+    const root = new THREE.Group();
+    const body = new THREE.Group();
+    root.add(body);
+    const robe = new THREE.Mesh(hollowRobeGeo, hollowSkin);
+    robe.scale.z = 0.75;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 10, 8), hollowDark);
+    head.position.set(0, 1.34, 0.16);
+    head.scale.set(1, 1.15, 1.05);
+    const eyes = [-0.06, 0.06].map((ex) => {
+      const e = new THREE.Mesh(new THREE.SphereGeometry(0.022, 6, 5), redEyeMat);
+      e.position.set(ex, 1.37, 0.32);
+      return e;
+    });
+    const arms = [-1, 1].map((side) => {
+      const pivot = new THREE.Group();
+      pivot.position.set(side * 0.3, 1.12, 0.08);
+      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.06, 0.95, 6), hollowSkin);
+      arm.position.y = -0.47;
+      pivot.add(arm);
+      for (let i = 0; i < 3; i++) {
+        const claw = new THREE.Mesh(new THREE.ConeGeometry(0.02, 0.22, 4), boneMat);
+        claw.position.set((i - 1) * 0.035, -1.02, 0.02);
+        claw.rotation.x = Math.PI + 0.25;
+        pivot.add(claw);
+      }
+      pivot.rotation.z = side * 0.12;
+      pivot.rotation.x = -0.15;
+      body.add(pivot);
+      return pivot;
+    });
+    body.add(robe, head, ...eyes);
+    body.rotation.x = 0.22;   // hunched
+    body.traverse(o => { if (o.isMesh && o.material !== redEyeMat) o.castShadow = true; });
+    return { root, body, arms };
+  }
+  const wispCore = glowMat(WISP_COL);
+  function buildWisp() {
+    const root = new THREE.Group();
+    const core = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 8), wispCore);
+    const glow = halo([0.5, 1.4, 1.8], 1.6);
+    root.add(core, glow);
+    return { root, halo: glow };
+  }
+  const enemies = [];
+  function addEnemy(type, x, z, pack, dormant = false) {
+    const parts = type === 'wisp' ? buildWisp() : buildHollow();
+    const T = ENEMY[type];
+    const e = { type, ...parts, pack, home: new THREE.Vector3(x, type === 'wisp' ? 1.4 : 0, z), hp: T.hp, maxHp: T.hp,
+      hitR: T.hitR, hitY: T.hitY, state: dormant ? 'dormant' : 'idle', seed: Math.random() * 10, nextShot: 0, nextAttack: 0,
+      attack: null, deadUntil: 0, pulse: 0, flashUntil: 0 };
+    e.root.position.copy(e.home);
+    e.root.rotation.y = Math.random() * 6;
+    e.root.visible = !dormant;
+    scene.add(e.root);
+    enemies.push(e);
+    return e;
+  }
+  // packs: the west clearing, the lone lurker by the road, the ruins, the east stones, the ravine
+  [[-11, 19.5], [-15, 20.5], [-13, 24.5]].forEach(([x, z]) => addEnemy('hollow', x, z, 'west'));
+  addEnemy('hollow', 7.5, 25, 'lurker');
+  [[6.5, -4.5], [-5.5, -6.5], [2.5, -8.4]].forEach(([x, z]) => addEnemy('wisp', x, z, 'ruins'));
+  addEnemy('hollow', -6.5, 2.5, 'ruins');
+  [[12, 13.8], [15.5, 9.8]].forEach(([x, z]) => addEnemy('hollow', x, z, 'east'));
+  addEnemy('wisp', 13.5, 15.5, 'east');
+  [[2.5, -19], [-2.2, -21.5]].forEach(([x, z]) => addEnemy('hollow', x, z, 'ravine'));
+  const bossAdds = [[-7, -40], [7, -40]].map(([x, z]) => addEnemy('wisp', x, z, 'boss', true));
+
+  // ---------- the Hollow Warden: guardian of the fallen star ----------
+  const bossCloth = new THREE.MeshStandardMaterial({ color: 0x0e0c10, roughness: 1, envMapIntensity: 0.25 });
+  const ironMat = new THREE.MeshStandardMaterial({ color: 0x2b2a2e, metalness: 0.85, roughness: 0.5, envMapIntensity: 0.8 });
+  const bossEyeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 0.6, 0.25), toneMapped: false });
+  const bossHome = new THREE.Vector3(ARENA.x, 0, ARENA.z - 2.5);
+  const boss = { type: 'boss', root: new THREE.Group(), body: new THREE.Group(), hp: BOSS.hp, maxHp: BOSS.hp, hitR: 1.3, hitY: 2.6,
+    state: 'sleep', stateAt: 0, phase: 1, attack: null, nextAttack: 0, pulse: 0, lastStep: 0, roared: false };
+  {
+    const robe = new THREE.Mesh(jitter(lathe([[0.001, 0], [1.15, 0.04], [0.95, 0.9], [0.88, 1.9], [1.15, 2.75], [1.0, 3.05], [0.45, 3.3], [0.001, 3.32]], 14), 0.09), bossCloth);
+    robe.scale.z = 0.72;
+    const pauldronMat = stone(1.6, 1.6, 1.6);
+    const pauldrons = [-1, 1].map((side) => {
+      const p = new THREE.Mesh(new THREE.SphereGeometry(0.55, 10, 8, 0, Math.PI * 2, 0, Math.PI / 2), pauldronMat);
+      p.position.set(side * 0.95, 2.95, 0);
+      p.scale.set(1.15, 0.85, 1);
+      p.rotation.z = -side * 0.35;
+      return p;
+    });
+    const hood = new THREE.Mesh(new THREE.SphereGeometry(0.46, 14, 10), bossCloth);
+    hood.position.set(0, 3.55, 0.25);
+    hood.scale.set(1, 1.15, 1.1);
+    const face = new THREE.Mesh(new THREE.CircleGeometry(0.3, 16), new THREE.MeshBasicMaterial({ color: 0x010101 }));
+    face.position.set(0, 3.5, 0.75);
+    const eyes = [-0.12, 0.12].map((ex) => {
+      const e = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), bossEyeMat);
+      e.position.set(ex, 3.56, 0.77);
+      return e;
+    });
+    // a crown of broken iron spikes
+    const crown = [];
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 6 - 0.5) * 2.4;
+      const h = [0.7, 1.0, 0.55, 1.25, 0.6, 0.95, 0.75][i];
+      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.07, h, 5), ironMat);
+      spike.position.set(Math.sin(a) * 0.38, 3.85 + h / 2, 0.2 - Math.cos(a) * 0.3 + 0.1);
+      spike.rotation.z = -Math.sin(a) * 0.35;
+      spike.rotation.x = -0.25;
+      crown.push(spike);
+    }
+    // the stolen starlight burns in its chest, turned red
+    const core = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 10), glowMat([3.2, 0.5, 0.35]));
+    core.position.set(0, 2.5, 0.72);
+    boss.core = core;
+    const arms = [-1, 1].map((side) => {
+      const pivot = new THREE.Group();
+      pivot.position.set(side * 1.2, 2.85, 0.1);
+      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.24, 1.9, 8), bossCloth);
+      arm.position.y = -0.95;
+      pivot.add(arm);
+      for (let i = 0; i < 4; i++) {
+        const claw = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.5, 5), boneMat);
+        claw.position.set((i - 1.5) * 0.09, -2.05, 0.05);
+        claw.rotation.x = Math.PI + 0.3;
+        pivot.add(claw);
+      }
+      return pivot;
+    });
+    // a cleaver of ruin stone in its right hand
+    const weapon = new THREE.Group();
+    weapon.position.set(0, -1.95, 0.1);
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.9, 6), ironMat);
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.75, 3.0, 0.14), stone(0.75, 3, 0.14));
+    blade.position.y = 1.9;
+    handle.position.y = 0.1;
+    weapon.add(handle, blade);
+    weapon.rotation.x = Math.PI / 2 + 0.2;   // the blade points forward from the fist
+    arms[1].add(weapon);
+    boss.arms = arms;
+    boss.body.add(robe, ...pauldrons, hood, face, ...eyes, ...crown, core, ...arms);
+    boss.body.traverse(o => { if (o.isMesh && o.material.isMeshStandardMaterial) o.castShadow = true; });
+    boss.root.add(boss.body);
+    boss.root.position.copy(bossHome);
+    boss.root.rotation.y = 0;   // facing the entrance
+    scene.add(boss.root);
+    enemies.push(boss);
+  }
+  const bossLight = new THREE.PointLight(0xff3a20, 0.6, 10, 2);
+  scene.add(bossLight);
+  // the fallen star itself, dimmed and stained red while the Warden feeds on it
+  const fallenStar = new THREE.Group();
+  const starShard = new THREE.Mesh(new THREE.OctahedronGeometry(0.55), glowMat([2.2, 0.45, 1.4]));
+  starShard.scale.y = 1.5;
+  const starHalo = halo([1.2, 0.3, 0.8], 4);
+  starHalo.material.fog = false;
+  fallenStar.add(starShard, starHalo);
+  fallenStar.position.set(STAR_POS.x, 1.1, STAR_POS.z);
+  scene.add(fallenStar);
+  const star = { rising: false, risenAt: 0 };
+
+  const orbs = [];
+  const orbMats = { hex: glowMat(HEX), blood: glowMat(BLOOD_HEX) };
+  const orbGeo = new THREE.SphereGeometry(0.16, 10, 8);
+  function fireOrb(from, dirX, dirZ, speed, damage, kind = 'hex') {
+    const mesh = new THREE.Mesh(orbGeo, orbMats[kind]);
+    mesh.position.copy(from);
+    scene.add(mesh);
+    orbs.push({ mesh, vx: dirX * speed, vz: dirZ * speed, life: 4, damage, color: kind === 'hex' ? HEX : BLOOD_HEX });
+  }
+  const bolts = [];
+  const boltMat = glowMat(STAR);
+  const boltGeo = new THREE.SphereGeometry(0.18, 10, 8);
 
   // ---------- input ----------
   const keys = {};
@@ -691,11 +1325,17 @@ function start() {
   }
   renderer.domElement.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
+    if (dialog) {
+      advanceDialog();
+      return;
+    }
     mouseHeld = true;
     pointer.x = e.clientX;
     pointer.y = e.clientY;
     const p = cursorGround();
     if (p) {
+      // clicking on Elder Lumen walks over and talks to him
+      hero.wantTalk = Math.hypot(p.x - LUMEN_POS.x, p.z - LUMEN_POS.z) < 1.4;
       for (let i = 0; i < 10; i++) {
         const a = (i / 10) * Math.PI * 2;
         emit({ x: p.x + Math.cos(a) * 0.3, y: 0.08, z: p.z + Math.sin(a) * 0.3, vx: Math.cos(a) * 0.7, vz: Math.sin(a) * 0.7,
@@ -731,6 +1371,11 @@ function start() {
   let buffered = null;   // a skill pressed while busy fires the moment the hero is free
   window.addEventListener('keydown', (e) => {
     const k = e.key.toLowerCase();
+    if (k === 'f' && !e.repeat) {
+      if (dialog) advanceDialog();
+      else if (!hero.dead && Math.hypot(hero.holder.position.x - LUMEN_POS.x, hero.holder.position.z - LUMEN_POS.z) < 3.2) talkToLumen();
+    }
+    if (dialog) return;
     if (SKILLS[k] && !e.repeat) buffered = { key: k, at: clock.elapsedTime };
     if (k === 'z') cam.yawTarget -= Math.PI / 2;
     if (k === 'c') cam.yawTarget += Math.PI / 2;
@@ -748,7 +1393,6 @@ function start() {
   }, { passive: true });
 
   // ---------- post-processing ----------
-  const pixelRatio = renderer.getPixelRatio();
   const W = () => Math.floor(window.innerWidth * pixelRatio);
   const H = () => Math.floor(window.innerHeight * pixelRatio);
 
@@ -893,12 +1537,14 @@ function start() {
     const fog = scene.fog;
     scene.background = null;
     scene.fog = null;
+    occ.occRadius.value = 0;
     renderer.setClearColor(0x000000, 0);
     renderer.setRenderTarget(spriteTarget);
     renderer.clear();
     renderer.render(scene, spriteCam);
     renderer.setRenderTarget(null);
     renderer.setClearColor(0x000000, 1);
+    occ.occRadius.value = 0.14;
     scene.background = bg;
     scene.fog = fog;
     heroSprite.position.set(h.x, hero.body.position.y, h.z);
@@ -945,7 +1591,7 @@ function start() {
   }));
   const gradeQuad = new FullScreenQuad(grade.material);
 
-  // D: pixel-art 3D. The whole scene is rendered at a quarter of the resolution, its colors snapped to
+  // D: pixel-art 3D. The whole scene is rendered at a third of the resolution, its colors snapped to
   // a small palette with ordered dithering, edges outlined, then blown up with hard pixels.
   const PIXEL = 3;
   const pixTarget = new THREE.WebGLRenderTarget(Math.floor(window.innerWidth / PIXEL), Math.floor(window.innerHeight / PIXEL),
@@ -997,7 +1643,7 @@ function start() {
   }));
 
   // ---------- panel buttons ----------
-  const settings = { look: 'real' };
+  const settings = { look: 'real', quality: 'high' };
   function setLook(look) {
     settings.look = look;
     const ink = look === 'ink';
@@ -1020,33 +1666,103 @@ function start() {
     camera.updateProjectionMatrix();
     document.querySelectorAll('[data-preset]').forEach(b => b.classList.toggle('on', b.dataset.preset === name));
   }
+  // like a game's graphics menu: render resolution, shadows, post effects and particle count
+  function setQuality(name) {
+    quality = QUALITY[name];
+    settings.quality = name;
+    pixelRatio = quality.ratio;
+    renderer.setPixelRatio(pixelRatio);
+    if (renderer.shadowMap.enabled !== quality.shadows) {
+      renderer.shadowMap.enabled = quality.shadows;
+      scene.traverse((o) => { if (o.material) [].concat(o.material).forEach((m) => { m.needsUpdate = true; }); });
+    }
+    if (quality.shadows && moon.shadow.mapSize.x !== quality.shadowSize) {
+      moon.shadow.mapSize.set(quality.shadowSize, quality.shadowSize);
+      if (moon.shadow.map) {
+        moon.shadow.map.dispose();
+        moon.shadow.map = null;
+      }
+    }
+    onResize();
+    document.querySelectorAll('[data-quality]').forEach(b => b.classList.toggle('on', b.dataset.quality === name));
+  }
   document.querySelectorAll('[data-look]').forEach(b => b.addEventListener('click', () => setLook(b.dataset.look)));
   document.querySelectorAll('[data-preset]').forEach(b => b.addEventListener('click', () => setPreset(b.dataset.preset)));
+  document.querySelectorAll('[data-quality]').forEach(b => b.addEventListener('click', () => setQuality(b.dataset.quality)));
   document.getElementById('panel').addEventListener('pointerdown', e => e.stopPropagation());
   setPreset('auto');
   setLook(['real', 'ink', 'hd2d', 'pixel'].includes(params.get('look')) ? params.get('look') : 'hybrid');
+  document.querySelectorAll('[data-quality]').forEach(b => b.classList.toggle('on', QUALITY[b.dataset.quality] === quality));
 
   // ---------- combat ----------
   let hitStopUntil = 0;
-  function damageWisp(w, amount) {
-    if (w.state === 'dead') return;
-    w.hp -= amount;
-    const p = w.group.position;
-    damageNumber(p.x, p.y + 0.6, p.z, amount);
-    burst(p.x, p.y, p.z, 10, WISP_COL, { speed: 3, life: 0.35, size: 0.16 });
-    w.flashUntil = clock.elapsedTime + 0.08;
-    w.state = 'alert';
-    if (w.hp <= 0) {
-      w.state = 'dead';
-      w.deadUntil = clock.elapsedTime + WISP.respawn;
-      w.group.visible = false;
+  let lastCombat = -99;
+  const alive = e => e.state !== 'dead' && e.state !== 'dormant' && e.state !== 'dying';
+  function aggro(e) {
+    if (e.state !== 'idle') return;
+    e.state = 'aggro';
+    const p = e.root.position;
+    damageNumber(p.x, p.y + (e.type === 'wisp' ? 0.6 : 2.0), p.z, '!', '#e8735f');
+    // packmates standing close by join in, the rest of the forest does not
+    for (const o of enemies) {
+      if (o !== e && o.pack === e.pack && o.state === 'idle' && o.root.position.distanceTo(p) < ENEMY[o.type].social) aggro(o);
+    }
+  }
+  function evade(e) {
+    e.state = 'evade';
+    if (e.attack && e.attack.tele) e.attack.tele.remove();
+    e.attack = null;
+  }
+  function damageEnemy(e, amount) {
+    if (!alive(e)) return;
+    const p = e.root.position;
+    if (e.state === 'evade' || e.state === 'reset') {
+      damageNumber(p.x, p.y + e.hitY + 0.4, p.z, 'Evade', '#9a968a');
+      return;
+    }
+    e.hp -= amount;
+    e.pulse = 1;
+    damageNumber(p.x, p.y + e.hitY + 0.5, p.z, amount, '#f1e3b5', e.type === 'boss');
+    burst(p.x, p.y + e.hitY, p.z, 10, e.type === 'wisp' ? WISP_COL : ASH, { speed: 3, life: 0.35, size: 0.16 });
+    if (e.type === 'boss') {
+      if (e.state === 'sleep' || e.state === 'idle') wakeBoss();
+    } else {
+      aggro(e);
+      // a light shove away from the hero (not while it is winding up a blow)
+      if (e.type === 'hollow' && !e.attack) {
+        const hp = hero.holder.position;
+        const d = Math.hypot(p.x - hp.x, p.z - hp.z) || 1;
+        p.x += (p.x - hp.x) / d * 0.25;
+        p.z += (p.z - hp.z) / d * 0.25;
+      }
+    }
+    if (e.hp <= 0) kill(e);
+  }
+  function kill(e) {
+    const p = e.root.position;
+    if (e.attack && e.attack.tele) e.attack.tele.remove();
+    e.attack = null;
+    if (e.type === 'boss') {
+      e.state = 'dying';
+      e.stateAt = clock.elapsedTime;
+      return;
+    }
+    e.state = 'dead';
+    e.deadUntil = clock.elapsedTime + (e.pack === 'boss' ? Infinity : ENEMY[e.type].respawn);
+    e.root.visible = false;
+    if (e.type === 'wisp') {
       burst(p.x, p.y, p.z, 45, WISP_COL, { speed: 5, life: 1.0, size: 0.24, gravity: 1.5, up: 1.5 });
       flashLight(p.x, p.y, p.z, 0x8fe0ff, 5, 0.4);
+    } else {
+      // the husk crumbles into ash and a last breath of red light
+      burst(p.x, 0.9, p.z, 50, ASH, { speed: 3, life: 1.1, size: 0.3, gravity: 0.8, up: 1.2 });
+      burst(p.x, 1.3, p.z, 12, BLOOD_HEX, { speed: 2, life: 0.6, size: 0.2, gravity: 1 });
     }
   }
   function damageHero(amount) {
-    if (hero.dead || (hero.dodge && hero.dodge.until > clock.elapsedTime)) return;
+    if (hero.dead || (hero.dodge && hero.dodge.until > clock.elapsedTime)) return false;
     hero.hp -= amount;
+    lastCombat = clock.elapsedTime;
     const p = hero.holder.position;
     damageNumber(p.x, 2.0, p.z, amount, '#e8735f');
     cam.shake = Math.max(cam.shake, 0.18);
@@ -1055,18 +1771,22 @@ function start() {
       hero.hp = 0;
       hero.dead = true;
       hero.target = null;
+      toast('You fall... and wake by the last fire you rested at.', 2.5);
       setTimeout(() => {
         hero.dead = false;
         hero.hp = HERO.maxHp;
-        hero.holder.position.set(0, 0, 3);
+        // past the gate you wake just inside it; before that, at Lumen's campfire
+        if (quest.stage >= 3) hero.holder.position.set(GATE.x, 0, GATE.z - 3);
+        else hero.holder.position.set(START.x, 0, START.z);
         hero.body.rotation.set(0, 0, 0);
       }, 2200);
     }
+    return true;
   }
   function useSkill(key) {
     const skill = SKILLS[key];
     const now = clock.elapsedTime;
-    if (hero.dead || cooldowns[key] > now || hero.lockUntil > now) return false;
+    if (hero.dead || dialog || cooldowns[key] > now || hero.lockUntil > now) return false;
     const aim = cursorGround();
     if (!aim) return false;
     const p = hero.holder.position;
@@ -1081,13 +1801,13 @@ function start() {
       hero.swing = 1;
       arcFx(p.x + dirX * 0.3, p.z + dirZ * 0.3, angle);
       let hits = 0;
-      for (const w of wisps) {
-        if (w.state === 'dead') continue;
-        const ex = w.group.position.x - p.x;
-        const ez = w.group.position.z - p.z;
+      for (const e of enemies) {
+        if (!alive(e)) continue;
+        const ex = e.root.position.x - p.x;
+        const ez = e.root.position.z - p.z;
         const d = Math.hypot(ex, ez);
-        if (d < skill.range && (ex * dirX + ez * dirZ) / (d || 1) > -0.1) {
-          damageWisp(w, skill.damage + Math.round(Math.random() * 4));
+        if (d < skill.range + e.hitR && (ex * dirX + ez * dirZ) / (d || 1) > -0.1) {
+          damageEnemy(e, skill.damage + Math.round(Math.random() * 4));
           hits++;
         }
       }
@@ -1095,7 +1815,7 @@ function start() {
       for (let i = orbs.length - 1; i >= 0; i--) {
         const o = orbs[i].mesh.position;
         if (Math.hypot(o.x - p.x, o.z - p.z) < skill.range) {
-          burst(o.x, o.y, o.z, 16, HEX, { speed: 3, life: 0.35, size: 0.16 });
+          burst(o.x, o.y, o.z, 16, orbs[i].color, { speed: 3, life: 0.35, size: 0.16 });
           scene.remove(orbs[i].mesh);
           orbs.splice(i, 1);
           hits++;
@@ -1123,9 +1843,9 @@ function start() {
       }
       flashLight(p.x, 1.5, p.z, 0x7fb4ff, 6, 0.35);
       cam.shake = Math.max(cam.shake, 0.1);
-      for (const w of wisps) {
-        if (w.state !== 'dead' && Math.hypot(w.group.position.x - p.x, w.group.position.z - p.z) < skill.radius) {
-          damageWisp(w, skill.damage + Math.round(Math.random() * 3));
+      for (const e of enemies) {
+        if (alive(e) && Math.hypot(e.root.position.x - p.x, e.root.position.z - p.z) < skill.radius + e.hitR) {
+          damageEnemy(e, skill.damage + Math.round(Math.random() * 3));
         }
       }
     }
@@ -1137,6 +1857,7 @@ function start() {
     for (const o of obstacles) {
       const dx = pos.x - o.x;
       const dz = pos.z - o.z;
+      if (Math.abs(dx) > o.r + radius || Math.abs(dz) > o.r + radius) continue;
       const d = Math.hypot(dx, dz);
       const min = o.r + radius;
       if (d < min && d > 0.0001) {
@@ -1144,13 +1865,397 @@ function start() {
         pos.z = o.z + (dz / d) * min;
       }
     }
-    pos.x = THREE.MathUtils.clamp(pos.x, -20, 20);
-    pos.z = THREE.MathUtils.clamp(pos.z, -20, 20);
+    pos.x = THREE.MathUtils.clamp(pos.x, BOUNDS.minX, BOUNDS.maxX);
+    pos.z = THREE.MathUtils.clamp(pos.z, BOUNDS.minZ, BOUNDS.maxZ);
   }
   function turnTowards(obj, angle, dt, rate = 14) {
     let diff = angle - obj.rotation.y;
     diff = Math.atan2(Math.sin(diff), Math.cos(diff));
     obj.rotation.y += diff * Math.min(1, rate * dt);
+  }
+  const angleDiff = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+
+  // ---------- enemy behavior ----------
+  function updateWisp(e, dt, now, hp, d, dx, dz) {
+    const g = e.root.position;
+    const T = ENEMY.wisp;
+    if (e.state === 'idle') {
+      g.x = e.home.x + Math.sin(gameTime * 0.5 + e.seed) * 2;
+      g.z = e.home.z + Math.cos(gameTime * 0.37 + e.seed) * 2;
+    } else if (e.state === 'aggro') {
+      // circle the hero at range, then fire a slow orb you can dodge or slash
+      const angle = Math.atan2(g.z - hp.z, g.x - hp.x) + dt * 0.6;
+      const want = new THREE.Vector3(hp.x + Math.cos(angle) * T.orbitRange, 1.4, hp.z + Math.sin(angle) * T.orbitRange);
+      g.lerp(want, Math.min(1, dt * 1.6));
+      if (now > e.nextShot && !hero.dead) {
+        e.nextShot = now + T.shotEvery + Math.random();
+        fireOrb(g, dx / d, dz / d, T.orbSpeed, T.orbDamage);
+      }
+    }
+    pushOut(g, 0.2);
+    g.y = 1.4 + Math.sin(gameTime * 2.3 + e.seed) * 0.25;
+    e.halo.material.opacity = e.pulse > 0 ? 1 : 0.75 + Math.sin(gameTime * 6 + e.seed) * 0.2;
+    if (Math.random() < 0.6) {
+      emit({ x: g.x, y: g.y, z: g.z, vx: (Math.random() - 0.5) * 0.5, vy: -0.2, vz: (Math.random() - 0.5) * 0.5,
+        life: 0.9, size: 0.14, grow: -0.1, color: WISP_COL, drag: 1 });
+    }
+  }
+  function updateHollow(e, dt, now, hp, d, dx, dz) {
+    const g = e.root.position;
+    const T = ENEMY.hollow;
+    let walking = false;
+    if (e.state === 'aggro') {
+      const facing = Math.atan2(dx, dz);
+      if (e.attack) {
+        // winding up: turns slowly, so dashing around it works
+        turnTowards(e.root, facing, dt, 3);
+        const t = (now - e.attack.start) / T.windup;
+        e.attack.tele.group.position.set(g.x, 0.06, g.z);
+        e.attack.tele.aim(e.root.rotation.y);
+        e.attack.tele.set(t);
+        e.arms[1].rotation.x = THREE.MathUtils.lerp(-0.15, -2.6, Math.min(1, t * 1.3));
+        if (t >= 1) {
+          e.attack.tele.remove();
+          e.attack = null;
+          e.nextAttack = now + T.attackEvery;
+          e.arms[1].rotation.x = 0.6;
+          arcFx(g.x, g.z, e.root.rotation.y, [2.6, 0.5, 0.3], 0.4, T.reach + 0.4, 0.8);
+          if (d < T.reach + 0.5 && angleDiff(facing, e.root.rotation.y) < 0.95) damageHero(T.damage);
+        }
+      } else {
+        turnTowards(e.root, facing, dt, 8);
+        if (d > T.reach * 0.8) {
+          const step = Math.min(d - T.reach * 0.8, T.speed * dt);
+          g.x += dx / d * step;
+          g.z += dz / d * step;
+          walking = true;
+        }
+        if (d < T.reach && now >= e.nextAttack && !hero.dead) {
+          e.attack = { start: now, tele: telegraph('sector', g.x, g.z, e.root.rotation.y, T.reach + 0.4, 0.9) };
+        }
+      }
+    } else if (e.state === 'idle') {
+      e.root.rotation.y += Math.sin(gameTime * 0.3 + e.seed) * dt * 0.3;   // shifts its weight, looking around
+    }
+    // don't stand inside each other
+    for (const o of enemies) {
+      if (o === e || o.type !== 'hollow' || !alive(o)) continue;
+      const ox = g.x - o.root.position.x;
+      const oz = g.z - o.root.position.z;
+      const od = Math.hypot(ox, oz);
+      if (od < 0.9 && od > 0.001) {
+        g.x += ox / od * (0.9 - od) * 0.5;
+        g.z += oz / od * (0.9 - od) * 0.5;
+      }
+    }
+    pushOut(g, 0.45);
+    // shambling animation
+    const stride = walking ? gameTime * 7 + e.seed : 0;
+    e.body.position.y = walking ? Math.abs(Math.sin(stride)) * 0.05 : 0;
+    e.body.rotation.z = walking ? Math.sin(stride) * 0.07 : Math.sin(gameTime * 0.8 + e.seed) * 0.03;
+    if (!e.attack) {
+      e.arms[1].rotation.x = THREE.MathUtils.lerp(e.arms[1].rotation.x, walking ? Math.sin(stride) * 0.4 - 0.15 : -0.15, Math.min(1, dt * 6));
+      e.arms[0].rotation.x = walking ? -Math.sin(stride) * 0.4 - 0.15 : -0.15 + Math.sin(gameTime + e.seed) * 0.05;
+    }
+    e.body.scale.setScalar(1 + e.pulse * 0.08);
+  }
+  function updateEnemies(dt, now, hp) {
+    for (const e of enemies) {
+      if (e.type === 'boss') {
+        updateBoss(dt, now, hp);
+        continue;
+      }
+      e.pulse = Math.max(0, e.pulse - dt * 6);
+      if (e.state === 'dormant') continue;
+      const g = e.root.position;
+      if (e.state === 'dead') {
+        // respawn only once the hero is far away, never in front of him
+        if (now > e.deadUntil && Math.hypot(hp.x - e.home.x, hp.z - e.home.z) > 20) {
+          e.state = 'idle';
+          e.hp = e.maxHp;
+          g.copy(e.home);
+          e.root.visible = true;
+          burst(g.x, 1, g.z, 25, e.type === 'wisp' ? WISP_COL : ASH, { speed: 2, life: 0.8, size: 0.2, gravity: 0.5 });
+        }
+        continue;
+      }
+      const dx = hp.x - g.x;
+      const dz = hp.z - g.z;
+      const d = Math.hypot(dx, dz) || 0.001;
+      const T = ENEMY[e.type];
+      if (e.state === 'idle' && !hero.dead && d < T.aggro) aggro(e);
+      if (e.state === 'aggro') {
+        lastCombat = now;
+        // pulled too far from home, or the hero fell: give up, walk home and heal
+        if (hero.dead || (e.pack !== 'boss' && Math.hypot(g.x - e.home.x, g.z - e.home.z) > T.leash)) evade(e);
+      }
+      if (e.state === 'evade') {
+        const hx = e.home.x - g.x;
+        const hz = e.home.z - g.z;
+        const hd = Math.hypot(hx, hz);
+        const step = Math.min(hd, 7 * dt);
+        g.x += hx / (hd || 1) * step;
+        g.z += hz / (hd || 1) * step;
+        e.root.rotation.y = Math.atan2(hx, hz);
+        e.hp = Math.min(e.maxHp, e.hp + e.maxHp * dt);
+        if (hd < 0.3) {
+          e.state = 'idle';
+          e.hp = e.maxHp;
+        }
+      }
+      if (e.type === 'wisp') updateWisp(e, dt, now, hp, d, dx, dz);
+      else updateHollow(e, dt, now, hp, d, dx, dz);
+    }
+  }
+
+  // ---------- the boss ----------
+  const pose = { rArm: -0.6, lArm: -0.2, armsOut: 0, crouch: 0, lean: 0, kneel: 1 };
+  function wakeBoss() {
+    if (boss.state === 'idle') {
+      // already awake once: straight back into the fight
+      boss.state = 'fight';
+      boss.nextAttack = clock.elapsedTime + 0.8;
+      bossBar.style.display = 'block';
+      return;
+    }
+    boss.state = 'wake';
+    boss.stateAt = clock.elapsedTime;
+    boss.roared = false;
+  }
+  function resetBoss() {
+    boss.state = 'reset';
+    if (boss.attack && boss.attack.tele) boss.attack.tele.remove();
+    boss.attack = null;
+    bossBar.style.display = 'none';
+    for (const w of bossAdds) {
+      w.state = 'dormant';
+      w.root.visible = false;
+    }
+  }
+  function startBossAttack(now, d) {
+    const fast = boss.phase === 2 ? 0.75 : 1;
+    const g = boss.root.position;
+    const hp = hero.holder.position;
+    if (boss.phase === 1 && boss.hp < boss.maxHp * 0.5) {
+      boss.attack = { kind: 'roar', start: now, windup: 1.8, done: false };
+    } else if (d < 6 && Math.random() < 0.6) {
+      boss.attack = { kind: 'cleave', start: now, windup: 1.0 * fast, tele: telegraph('sector', g.x, g.z, boss.root.rotation.y, 6, 0.95) };
+    } else if (boss.phase === 2 && d > 6 && Math.random() < 0.55) {
+      boss.attack = { kind: 'volley', start: now, windup: 0.7 };
+    } else {
+      // leap onto where the hero is standing now
+      const tx = THREE.MathUtils.clamp(hp.x, ARENA.x - 9, ARENA.x + 9);
+      const tz = THREE.MathUtils.clamp(hp.z, ARENA.z - 9, ARENA.z + 9);
+      boss.attack = { kind: 'slam', start: now, windup: 1.4 * fast, from: g.clone(), to: new THREE.Vector3(tx, 0, tz),
+        tele: telegraph('circle', tx, tz, 0, 3.2) };
+    }
+  }
+  function bossStrike(a, hp) {
+    const g = boss.root.position;
+    const d = Math.hypot(hp.x - g.x, hp.z - g.z);
+    if (a.kind === 'cleave') {
+      arcFx(g.x, g.z, boss.root.rotation.y, [3.2, 0.7, 0.35], 1.0, 6.2, 0.5);
+      for (let i = 0; i < 40; i++) {
+        const a2 = boss.root.rotation.y + (Math.random() - 0.5) * 1.9;
+        const r = 1.5 + Math.random() * 4.5;
+        emit({ x: g.x + Math.sin(a2) * r, y: 0.2, z: g.z + Math.cos(a2) * r, vy: 1 + Math.random() * 2, vx: (Math.random() - 0.5), vz: (Math.random() - 0.5),
+          life: 0.7, size: 0.35, color: DUST, gravity: -3, drag: 2 });
+      }
+      cam.shake = Math.max(cam.shake, 0.35);
+      if (d < 6.4 && angleDiff(Math.atan2(hp.x - g.x, hp.z - g.z), boss.root.rotation.y) < 1.0 && damageHero(BOSS.cleave)) hitStopUntil = performance.now() + 70;
+    } else if (a.kind === 'slam') {
+      ringFx(g.x, g.z, 4.6, [3.0, 0.6, 0.3], 0.6);
+      burst(g.x, 0.3, g.z, 70, DUST, { speed: 7, life: 0.9, size: 0.45, gravity: -4, up: 0.6 });
+      burst(g.x, 0.5, g.z, 25, BLOOD_HEX, { speed: 5, life: 0.5, size: 0.25 });
+      flashLight(g.x, 1, g.z, 0xff5a30, 8, 0.4);
+      cam.shake = Math.max(cam.shake, 0.6);
+      if (Math.hypot(hp.x - a.to.x, hp.z - a.to.z) < 3.4 && damageHero(BOSS.slam)) hitStopUntil = performance.now() + 80;
+    } else if (a.kind === 'volley') {
+      const base = Math.atan2(hp.x - g.x, hp.z - g.z);
+      const from = new THREE.Vector3(g.x + Math.sin(base) * 1.4, 1.4, g.z + Math.cos(base) * 1.4);
+      for (let i = 0; i < 7; i++) {
+        const a2 = base + (i / 6 - 0.5) * 1.4;
+        fireOrb(from, Math.sin(a2), Math.cos(a2), 7, BOSS.orbDamage, 'blood');
+      }
+      flashLight(from.x, 1.5, from.z, 0xff4a30, 5, 0.3);
+    } else if (a.kind === 'roar') {
+      boss.phase = 2;
+      ringFx(g.x, g.z, 13, [3.0, 0.4, 0.25], 1.0);
+      cam.shake = Math.max(cam.shake, 0.7);
+      showTitle('', 'The Warden draws on the stolen starlight', 2.5);
+      for (const w of bossAdds) {
+        w.state = 'aggro';
+        w.hp = w.maxHp;
+        w.root.visible = true;
+        w.root.position.copy(w.home);
+        burst(w.home.x, 1.4, w.home.z, 30, WISP_COL, { speed: 3, life: 0.8, size: 0.22 });
+      }
+    }
+  }
+  function updateBoss(dt, now, hp) {
+    const g = boss.root.position;
+    const dx = hp.x - g.x;
+    const dz = hp.z - g.z;
+    const d = Math.hypot(dx, dz) || 0.001;
+    const heroInArena = Math.hypot(hp.x - ARENA.x, hp.z - ARENA.z) < ARENA.r + 1;
+    boss.pulse = Math.max(0, boss.pulse - dt * 6);
+    let walking = false;
+    let target = { rArm: -0.9, lArm: -0.35, armsOut: 0, crouch: 0, lean: 0, kneel: 0 };
+
+    if (boss.state === 'sleep') {
+      target = { rArm: -0.2, lArm: -0.1, armsOut: 0, crouch: 0, lean: 0, kneel: 1 };
+      if (!hero.dead && quest.stage >= 3 && d < BOSS.wake) wakeBoss();
+    } else if (boss.state === 'wake') {
+      const t = (now - boss.stateAt) / 2.6;
+      target = { rArm: -0.9, lArm: -0.35, armsOut: t > 0.5 ? 0.9 : 0, crouch: 0, lean: t > 0.5 ? -0.25 : 0, kneel: Math.max(0, 1 - t * 2) };
+      turnTowards(boss.root, Math.atan2(dx, dz), dt, 2);
+      if (t > 0.5 && !boss.roared) {
+        boss.roared = true;
+        cam.shake = Math.max(cam.shake, 0.6);
+        burst(g.x, 3.4, g.z, 40, BLOOD_HEX, { speed: 4, life: 0.8, size: 0.3, gravity: 0 });
+        showTitle('THE HOLLOW WARDEN', 'Keeper of the Fallen Star');
+        bossBar.style.display = 'block';
+      }
+      if (t >= 1) {
+        boss.state = 'fight';
+        boss.nextAttack = now + 0.6;
+      }
+    } else if (boss.state === 'fight') {
+      lastCombat = now;
+      if (hero.dead || !heroInArena) {
+        resetBoss();
+      } else if (boss.attack) {
+        const a = boss.attack;
+        const t = (now - a.start) / a.windup;
+        if (a.kind === 'cleave') {
+          if (t < 0.6) turnTowards(boss.root, Math.atan2(dx, dz), dt, 2.2);   // tracks you, then commits
+          a.tele.group.position.set(g.x, 0.06, g.z);
+          a.tele.aim(boss.root.rotation.y);
+          a.tele.set(t);
+          target.rArm = THREE.MathUtils.lerp(-0.9, -3.1, Math.min(1, t * 1.4));
+          target.lean = -0.12 * t;
+        } else if (a.kind === 'slam') {
+          a.tele.set(t);
+          target.rArm = -2.6;
+          target.lArm = -2.6;
+          if (t < 0.6) {
+            target.crouch = t / 0.6;
+            turnTowards(boss.root, Math.atan2(a.to.x - g.x, a.to.z - g.z), dt, 4);
+          } else {
+            const k = (t - 0.6) / 0.4;
+            g.x = THREE.MathUtils.lerp(a.from.x, a.to.x, k);
+            g.z = THREE.MathUtils.lerp(a.from.z, a.to.z, k);
+            g.y = Math.sin(Math.PI * Math.min(1, k)) * 3;
+          }
+        } else if (a.kind === 'volley') {
+          turnTowards(boss.root, Math.atan2(dx, dz), dt, 4);
+          target.lArm = -1.6;
+          emit({ x: g.x + Math.sin(boss.root.rotation.y) * 1.4, y: 1.6, z: g.z + Math.cos(boss.root.rotation.y) * 1.4,
+            vx: (Math.random() - 0.5) * 2, vy: (Math.random() - 0.5) * 2, vz: (Math.random() - 0.5) * 2, life: 0.3, size: 0.25, color: BLOOD_HEX, drag: 3 });
+        } else if (a.kind === 'roar') {
+          target.armsOut = 1;
+          target.lean = -0.3;
+          if (t > 0.3 && !a.done) {
+            a.done = true;
+            bossStrike(a, hp);
+          }
+        }
+        if (t >= 1) {
+          if (a.kind !== 'roar') bossStrike(a, hp);
+          if (a.tele) a.tele.remove();
+          g.y = 0;
+          boss.attack = null;
+          boss.nextAttack = now + (boss.phase === 2 ? 0.6 : 1.0);
+          if (a.kind === 'cleave') pose.rArm = 0.3;   // the blow follows through
+          if (a.kind === 'slam') {
+            pose.rArm = 0.2;
+            pose.lArm = 0.2;
+          }
+        }
+      } else {
+        turnTowards(boss.root, Math.atan2(dx, dz), dt, 5);
+        if (d > 3.6) {
+          const step = Math.min(d - 3.6, BOSS.speed * (boss.phase === 2 ? 1.25 : 1) * dt);
+          g.x += dx / d * step;
+          g.z += dz / d * step;
+          walking = true;
+          if (now - boss.lastStep > 0.55) {
+            boss.lastStep = now;
+            cam.shake = Math.max(cam.shake, 0.06);   // heavy footfalls
+            burst(g.x, 0.1, g.z, 6, DUST, { speed: 1.5, life: 0.6, size: 0.35, gravity: -1, up: 0.3 });
+          }
+        }
+        if (now >= boss.nextAttack) startBossAttack(now, d);
+      }
+    } else if (boss.state === 'reset') {
+      // the hero fled or fell: walk home, heal fully, stand guard
+      const hx = bossHome.x - g.x;
+      const hz = bossHome.z - g.z;
+      const hd = Math.hypot(hx, hz);
+      g.y = 0;
+      if (hd > 0.2) {
+        g.x += hx / hd * Math.min(hd, 4 * dt);
+        g.z += hz / hd * Math.min(hd, 4 * dt);
+        turnTowards(boss.root, Math.atan2(hx, hz), dt, 4);
+        walking = true;
+      }
+      boss.hp = Math.min(boss.maxHp, boss.hp + boss.maxHp * dt * 0.5);
+      if (hd <= 0.2 && boss.hp >= boss.maxHp) {
+        boss.state = 'idle';
+        boss.phase = 1;
+        boss.root.rotation.y = 0;
+      }
+    } else if (boss.state === 'idle') {
+      if (!hero.dead && d < BOSS.wake) wakeBoss();
+    } else if (boss.state === 'dying') {
+      const t = (now - boss.stateAt) / 3;
+      target = { rArm: 0.2, lArm: 0.2, armsOut: 0, crouch: 0, lean: 0.3, kneel: Math.min(1, t * 2) };
+      g.y = 0;
+      if (Math.random() < 0.8) {
+        emit({ x: g.x + (Math.random() - 0.5) * 2, y: 1 + Math.random() * 3, z: g.z + (Math.random() - 0.5) * 2,
+          vx: (Math.random() - 0.5), vy: 1.5 + Math.random(), vz: (Math.random() - 0.5), life: 1.4, size: 0.35, color: ASH, drag: 0.5 });
+      }
+      if (t >= 1) {
+        boss.state = 'dead';
+        bossBar.style.display = 'none';
+        boss.core.visible = false;
+        burst(g.x, 2.5, g.z, 120, STAR, { speed: 8, life: 1.4, size: 0.35, gravity: 0, up: 1.5 });
+        flashLight(g.x, 2.5, g.z, 0x9fc4ff, 10, 1.2);
+        cam.shake = 0.8;
+        for (const w of bossAdds) if (alive(w)) kill(w);
+        star.rising = true;
+        star.risenAt = now;
+        quest.stage = 4;
+        showTitle('THE FIRST STAR', 'is free', 4);
+      }
+    } else if (boss.state === 'dead') {
+      target = { rArm: 0.2, lArm: 0.2, armsOut: 0, crouch: 0, lean: 0.3, kneel: 1 };
+    }
+
+    // blend toward the pose, so every move reads as weight, not snapping
+    const k = Math.min(1, dt * (boss.attack ? 10 : 4));
+    for (const key in target) pose[key] = THREE.MathUtils.lerp(pose[key], target[key], k);
+    const stride = walking ? now * 4.5 : 0;
+    boss.body.position.y = -0.95 * pose.kneel - 0.45 * pose.crouch + (walking ? Math.abs(Math.sin(stride)) * 0.08 : Math.sin(now * 1.3) * 0.03);
+    boss.body.rotation.x = 0.35 * pose.kneel + 0.25 * pose.crouch + pose.lean;
+    boss.body.rotation.z = walking ? Math.sin(stride) * 0.05 : 0;
+    boss.arms[1].rotation.x = pose.rArm + (walking ? Math.sin(stride) * 0.2 : 0);
+    boss.arms[0].rotation.x = pose.lArm - (walking ? Math.sin(stride) * 0.2 : 0);
+    boss.arms[0].rotation.z = -pose.armsOut;
+    boss.arms[1].rotation.z = pose.armsOut;
+    boss.body.scale.setScalar(1 + boss.pulse * 0.03);
+
+    // the stolen starlight in its chest pulses brighter as it fights
+    const awake = boss.state !== 'sleep' && boss.state !== 'dead';
+    bossLight.position.set(g.x + Math.sin(boss.root.rotation.y) * 1.2, 2.5, g.z + Math.cos(boss.root.rotation.y) * 1.2);
+    bossLight.intensity = boss.state === 'dead' ? 0 : (awake ? 2.4 : 0.6) * (0.85 + Math.sin(now * 5) * 0.15);
+    if (boss.state !== 'dead' && Math.random() < (awake ? 0.7 : 0.25)) {
+      emit({ x: g.x + (Math.random() - 0.5) * 2.4, y: 0.3 + Math.random() * 3, z: g.z + (Math.random() - 0.5) * 2.4,
+        vx: 0, vy: 0.6 + Math.random() * 0.6, vz: 0, life: 1.6, size: 0.08, color: EMBER, wobble: 1, drag: 0.4 });
+    }
+    if (bossBar.style.display === 'block') {
+      bossBar.querySelector('.fill').style.width = Math.max(0, boss.hp / boss.maxHp) * 100 + '%';
+    }
   }
 
   // ---------- per-frame update ----------
@@ -1158,6 +2263,8 @@ function start() {
   let gameTime = 0;
   let lastEmber = 0;
   let lastFirefly = 0;
+  let lastGuide = 0;
+  const trackerObj = document.querySelector('#tracker .obj');
 
   function update(dt) {
     gameTime += dt;
@@ -1166,7 +2273,7 @@ function start() {
     let moving = false;
 
     // hero
-    if (!hero.dead) {
+    if (!hero.dead && !dialog) {
       if (buffered && now - buffered.at > 0.25) buffered = null;
       if (buffered && useSkill(buffered.key)) buffered = null;
       if (mouseHeld && hero.lockUntil <= now) {
@@ -1194,7 +2301,13 @@ function start() {
         }
       }
       pushOut(hp, 0.4);
-      hero.hp = Math.min(HERO.maxHp, hero.hp + HERO.regen * dt);
+      // WoW-style: barely any healing mid-fight, quick recovery once nothing is after you
+      const resting = now - lastCombat > HERO.restDelay;
+      hero.hp = Math.min(HERO.maxHp, hero.hp + (resting ? HERO.regenRest : HERO.regenCombat) * dt);
+      if (hero.wantTalk && Math.hypot(hp.x - LUMEN_POS.x, hp.z - LUMEN_POS.z) < 2.4) {
+        hero.wantTalk = false;
+        talkToLumen();
+      }
     }
     // procedural animation: stride bob, lean, cloak and scarf sway, sword swing, collapse on death
     const stride = moving ? gameTime * 11 : 0;
@@ -1212,47 +2325,102 @@ function start() {
     }
     heroLight.position.set(hp.x + Math.sin(hero.holder.rotation.y) * 0.3, 1.5, hp.z + Math.cos(hero.holder.rotation.y) * 0.3);
 
-    // wisps
-    for (const w of wisps) {
-      const g = w.group.position;
-      if (w.state === 'dead') {
-        if (now > w.deadUntil) {
-          w.state = 'drift';
-          w.hp = WISP.hp;
-          g.copy(w.anchor);
-          w.group.visible = true;
-          burst(g.x, g.y, g.z, 25, WISP_COL, { speed: 2, life: 0.8, size: 0.2, gravity: 0.5 });
-        }
-        continue;
+    // Elder Lumen turns to watch you when you come near
+    const ld = Math.hypot(hp.x - LUMEN_POS.x, hp.z - LUMEN_POS.z);
+    turnTowards(lumen.root, ld < 7 ? Math.atan2(hp.x - LUMEN_POS.x, hp.z - LUMEN_POS.z) : Math.PI / 2, dt, 3);
+    lumen.body.rotation.z = Math.sin(gameTime * 0.9) * 0.015;
+    lumen.crystal.rotation.y += dt;
+    promptEl.style.display = !dialog && !hero.dead && ld < 3.2 ? 'block' : 'none';
+
+    updateEnemies(dt, now, hp);
+
+    // star fragments: spin, bob, and fly into your hands when you walk over them
+    for (const f of fragments) {
+      if (f.taken) continue;
+      f.shard.rotation.y += dt * 1.5;
+      f.group.position.y = 1.0 + Math.sin(gameTime * 2 + f.seed) * 0.15;
+      if (Math.random() < 0.3) {
+        emit({ x: f.group.position.x + (Math.random() - 0.5) * 0.6, y: 0.4, z: f.group.position.z + (Math.random() - 0.5) * 0.6,
+          vy: 0.8, life: 1.2, size: 0.08, color: STAR, wobble: 0.5 });
       }
-      const dx = hp.x - g.x;
-      const dz = hp.z - g.z;
-      const d = Math.hypot(dx, dz);
-      if (w.state === 'drift') {
-        g.x = w.anchor.x + Math.sin(gameTime * 0.5 + w.seed) * 2;
-        g.z = w.anchor.z + Math.cos(gameTime * 0.37 + w.seed) * 2;
-        if (d < WISP.alertRange && !hero.dead) w.state = 'alert';
-      } else {
-        // circle the hero at range, then fire a slow orb you can dodge or slash
-        const angle = Math.atan2(g.z - hp.z, g.x - hp.x) + dt * 0.6;
-        const want = new THREE.Vector3(hp.x + Math.cos(angle) * WISP.orbitRange, 1.4, hp.z + Math.sin(angle) * WISP.orbitRange);
-        g.lerp(want, Math.min(1, dt * 1.6));
-        if (now > w.nextShot && !hero.dead) {
-          w.nextShot = now + WISP.shotEvery + Math.random();
-          const mesh = new THREE.Mesh(orbGeo, orbMat);
-          mesh.position.copy(g);
-          scene.add(mesh);
-          orbs.push({ mesh, vx: (dx / d) * WISP.orbSpeed, vz: (dz / d) * WISP.orbSpeed, life: 4 });
+      if (!hero.dead && Math.hypot(hp.x - f.group.position.x, hp.z - f.group.position.z) < 1.1) {
+        f.taken = true;
+        f.group.visible = false;
+        quest.fragments++;
+        burst(f.group.position.x, 1, f.group.position.z, 40, STAR, { speed: 4, life: 0.8, size: 0.24, gravity: 0, up: 1.5 });
+        flashLight(f.group.position.x, 1.2, f.group.position.z, 0x9fc4ff, 6, 0.5);
+        if (quest.fragments >= 3 && quest.stage < 2) {
+          quest.stage = 2;
+          toast('All three star fragments hum in your pack. The gate in the ruins is waiting.');
+        } else {
+          toast(`Star fragment ${quest.fragments} of 3`, 2.5);
         }
-        if (d > WISP.alertRange * 1.8) w.state = 'drift';
-      }
-      g.y = 1.4 + Math.sin(gameTime * 2.3 + w.seed) * 0.25;
-      w.halo.material.opacity = now < w.flashUntil ? 1 : 0.75 + Math.sin(gameTime * 6 + w.seed) * 0.2;
-      if (Math.random() < 0.6) {
-        emit({ x: g.x, y: g.y, z: g.z, vx: (Math.random() - 0.5) * 0.5, vy: -0.2, vz: (Math.random() - 0.5) * 0.5,
-          life: 0.9, size: 0.14, grow: -0.1, color: WISP_COL, drag: 1 });
       }
     }
+
+    // the sealed gate: three sockets take the fragments, then the door sinks into the earth
+    if (!gate.opening && Math.hypot(hp.x - GATE.x, hp.z - (GATE.z + 1.5)) < 3.2 && !hero.dead) {
+      if (quest.stage === 2) {
+        gate.opening = true;
+        gate.start = now;
+        quest.stage = 3;
+      } else if (quest.stage < 2 && !quest.gateWarned) {
+        quest.gateWarned = true;
+        toast('The gate is sealed. Three sockets above it lie dark.');
+      }
+    }
+    if (gate.opening && door.visible) {
+      const t = now - gate.start;
+      while (gate.inserted < 3 && t > 0.5 + gate.inserted * 0.5) {
+        const s = sockets[gate.inserted];
+        s.material = fragmentMat;
+        burst(s.position.x, s.position.y, s.position.z, 25, STAR, { speed: 3, life: 0.6, size: 0.2, gravity: 0 });
+        flashLight(s.position.x, s.position.y, s.position.z + 0.5, 0x9fc4ff, 4, 0.4);
+        gate.inserted++;
+      }
+      if (t > 2) {
+        const k = Math.min(1, (t - 2) / 3.5);
+        door.position.y = gate.baseY - 4.6 * k * k;
+        cam.shake = Math.max(cam.shake, 0.08);
+        if (Math.random() < 0.6) burst(GATE.x + (Math.random() - 0.5) * 3, 0.2, GATE.z + 0.6, 3, DUST, { speed: 1.5, life: 0.9, size: 0.4, gravity: -1, up: 0.4 });
+        if (k >= 1) {
+          door.visible = false;
+          obstacles.splice(obstacles.indexOf(doorBlock), 1);
+          toast('The gate is open. Something beyond it stirs.');
+        }
+      }
+    }
+
+    // the freed star climbs into the sky and stays there, a beacon over the forest
+    if (star.rising) {
+      const t = Math.min(1, (now - star.risenAt) / 6);
+      fallenStar.position.y = 1.1 + t * t * 14;
+      starShard.material.color.setRGB(...[0, 1, 2].map(i => THREE.MathUtils.lerp([2.2, 0.45, 1.4][i], STAR[i] * 1.5, Math.min(1, t * 3))));
+      starHalo.material.color.setRGB(0.8 + t, 1.2 + t, 2 + t);
+      starHalo.scale.setScalar(4 + t * 6);
+      if (Math.random() < 0.8) {
+        emit({ x: fallenStar.position.x, y: fallenStar.position.y, z: fallenStar.position.z, vx: (Math.random() - 0.5) * 2, vy: -1, vz: (Math.random() - 0.5) * 2,
+          life: 1.5, size: 0.2, color: STAR, drag: 0.5 });
+      }
+    }
+    fallenStar.rotation.y += dt * 0.6;
+
+    // guiding starlight: a thin trail of motes drifts from the hero toward the current goal
+    const goal = objectivePos();
+    if (goal && !dialog && now - lastCombat > 2 && gameTime - lastGuide > 2.2) {
+      lastGuide = gameTime;
+      const gx = goal.x - hp.x;
+      const gz = goal.z - hp.z;
+      const gd = Math.hypot(gx, gz);
+      if (gd > 4) {
+        for (let i = 0; i < 12; i++) {
+          const along = 1 + i * 0.4;
+          emit({ x: hp.x + gx / gd * along, y: 0.25 + i * 0.02, z: hp.z + gz / gd * along, vx: gx / gd * 1.6, vy: 0.05, vz: gz / gd * 1.6,
+            life: 0.9 + i * 0.06, size: 0.1, color: GUIDE, drag: 0.6 });
+        }
+      }
+    }
+    trackerObj.textContent = objective();
 
     // hex orbs
     for (let i = orbs.length - 1; i >= 0; i--) {
@@ -1262,14 +2430,14 @@ function start() {
       op.z += o.vz * dt;
       op.y += (1.0 - op.y) * dt * 2;
       o.life -= dt;
-      emit({ x: op.x, y: op.y, z: op.z, vx: 0, vy: 0.2, vz: 0, life: 0.4, size: 0.2, grow: -0.15, color: HEX });
-      let gone = o.life <= 0 || obstacles.some(ob => Math.hypot(ob.x - op.x, ob.z - op.z) < ob.r);
+      emit({ x: op.x, y: op.y, z: op.z, vx: 0, vy: 0.2, vz: 0, life: 0.4, size: 0.2, grow: -0.15, color: o.color });
+      let gone = o.life <= 0 || obstacles.some(ob => Math.abs(ob.x - op.x) < ob.r && Math.hypot(ob.x - op.x, ob.z - op.z) < ob.r);
       if (!gone && Math.hypot(op.x - hp.x, op.z - hp.z) < 0.55 && !hero.dead) {
-        damageHero(WISP.orbDamage);
+        damageHero(o.damage);
         gone = true;
       }
       if (gone) {
-        burst(op.x, op.y, op.z, 12, HEX, { speed: 2.5, life: 0.35, size: 0.16 });
+        burst(op.x, op.y, op.z, 12, o.color, { speed: 2.5, life: 0.35, size: 0.16 });
         scene.remove(o.mesh);
         orbs.splice(i, 1);
       }
@@ -1286,10 +2454,10 @@ function start() {
         emit({ x: bp.x, y: bp.y, z: bp.z, vx: (Math.random() - 0.5) * 1.2, vy: (Math.random() - 0.5) * 1.2, vz: (Math.random() - 0.5) * 1.2,
           life: 0.3, size: 0.3, grow: -0.22, color: STAR, drag: 1 });
       }
-      let hit = b.travelled > SKILLS.w.range || obstacles.some(ob => Math.hypot(ob.x - bp.x, ob.z - bp.z) < ob.r);
-      for (const w of wisps) {
-        if (!hit && w.state !== 'dead' && Math.hypot(w.group.position.x - bp.x, w.group.position.z - bp.z) < 0.9) {
-          damageWisp(w, SKILLS.w.damage + Math.round(Math.random() * 6));
+      let hit = b.travelled > SKILLS.w.range || obstacles.some(ob => Math.abs(ob.x - bp.x) < ob.r && Math.hypot(ob.x - bp.x, ob.z - bp.z) < ob.r);
+      for (const e of enemies) {
+        if (!hit && alive(e) && Math.hypot(e.root.position.x - bp.x, e.root.position.z - bp.z) < 0.4 + e.hitR) {
+          damageEnemy(e, SKILLS.w.damage + Math.round(Math.random() * 6));
           hit = true;
         }
       }
@@ -1321,13 +2489,15 @@ function start() {
     if (gameTime - lastFirefly > 0.15) {
       lastFirefly = gameTime;
       const a = Math.random() * Math.PI * 2;
-      const d = 6 + Math.random() * 14;
-      emit({ x: Math.cos(a) * d, y: 0.3 + Math.random() * 1.6, z: Math.sin(a) * d, vx: (Math.random() - 0.5) * 0.3,
+      const d = 5 + Math.random() * 12;
+      emit({ x: hp.x + Math.cos(a) * d, y: 0.3 + Math.random() * 1.6, z: hp.z + Math.sin(a) * d, vx: (Math.random() - 0.5) * 0.3,
         vz: (Math.random() - 0.5) * 0.3, life: 4, size: 0.09, color: FIREFLY, wobble: 0.7 });
     }
     for (const m of mists) {
       m.tex.offset.x += m.vx * dt * 10;
       m.tex.offset.y += m.vy * dt * 10;
+      m.mesh.position.x = Math.round(hp.x / MIST_TILE) * MIST_TILE;
+      m.mesh.position.z = Math.round(hp.z / MIST_TILE) * MIST_TILE;
     }
     for (const b of beams) b.rotation.y = Math.atan2(camera.position.x - b.position.x, camera.position.z - b.position.z);
 
@@ -1350,14 +2520,17 @@ function start() {
     // camera
     cam.yaw += (cam.yawTarget - cam.yaw) * Math.min(1, dt * 8);
     cam.focus.lerp(new THREE.Vector3(hp.x, 1.0, hp.z), Math.min(1, dt * 9));
-    // auto camera: low and cinematic while exploring, rises to a tactical view when something is hunting you
+    // auto camera: low and cinematic while exploring, rises to a tactical view when something is hunting you,
+    // and pulls back further for the boss so its attacks stay readable
     let pitchDeg = cam.pitch;
     let baseDist = cam.dist;
     if (cam.auto) {
-      const engaged = orbs.length > 0 || wisps.some(w => w.state === 'alert' && w.group.position.distanceTo(hp) < 14);
-      cam.combat += ((engaged ? 1 : 0) - cam.combat) * Math.min(1, dt * (engaged ? 2.5 : 0.7));   // rise fast, settle slowly
-      pitchDeg = THREE.MathUtils.lerp(26, 50, cam.combat);
-      baseDist = THREE.MathUtils.lerp(9.5, 13.5, cam.combat);
+      const engaged = orbs.length > 0 || enemies.some(e => e.state === 'aggro' && e.root.position.distanceTo(hp) < 14);
+      const bossFight = ['wake', 'fight'].includes(boss.state);
+      cam.combat += ((engaged || bossFight ? 1 : 0) - cam.combat) * Math.min(1, dt * (engaged || bossFight ? 2.5 : 0.7));   // rise fast, settle slowly
+      cam.boss += ((bossFight ? 1 : 0) - cam.boss) * Math.min(1, dt * 1.5);
+      pitchDeg = THREE.MathUtils.lerp(26, 50, cam.combat) + cam.boss * 4;
+      baseDist = THREE.MathUtils.lerp(9.5, 13.5, cam.combat) + cam.boss * 4;
     }
     const pitch = THREE.MathUtils.degToRad(THREE.MathUtils.clamp(pitchDeg + cam.orbitPitch, 10, 85));
     const dist = baseDist * cam.zoom;
@@ -1372,6 +2545,7 @@ function start() {
       camera.position.y += (Math.random() - 0.5) * cam.shake;
       cam.shake = Math.max(0, cam.shake - dt * 1.2);
     }
+    camera.updateMatrixWorld();
     moon.position.set(hp.x - 12, 24, hp.z - 14);   // shadows follow the hero so they stay crisp nearby
     moon.target.position.set(hp.x, 0, hp.z);
 
@@ -1390,41 +2564,60 @@ function start() {
   const fpsEl = document.getElementById('fps');
   let frames = 0;
   let fpsAt = performance.now();
+  let slowSeconds = 0;
   function frame() {
     const real = Math.min(clock.getDelta(), 0.05);
     const dt = performance.now() < hitStopUntil ? 0 : real;   // hit-stop: freeze for a split second on impact
     update(dt);
     if (settings.look === 'ink') {
+      updateOcclusion(W(), H());
       renderer.setRenderTarget(inkTarget);
       renderer.render(scene, camera);
       renderer.setRenderTarget(null);
       inkQuad.render(renderer);
+    } else if (settings.look === 'pixel') {
+      updateOcclusion(pixTarget.width, pixTarget.height);
+      renderer.setRenderTarget(pixTarget);
+      renderer.render(scene, camera);
+      renderer.setRenderTarget(null);
+      pixQuad.render(renderer);
+    } else if (!quality.post) {
+      // low quality: straight to the screen, no glow or grade passes
+      if (settings.look === 'hd2d') renderHeroSprite();
+      updateOcclusion(W(), H());
+      renderer.setRenderTarget(null);
+      renderer.render(scene, camera);
     } else if (settings.look === 'hd2d' || settings.look === 'hybrid') {
       if (settings.look === 'hd2d') renderHeroSprite();
-      dofQuad.material.uniforms.strength.value = settings.look === 'hd2d' ? 1 : 0.45;
+      updateOcclusion(W(), H());
       hdBloom.strength = settings.look === 'hd2d' ? 1.1 : 0.85;
-      renderer.setRenderTarget(inkTarget);
-      renderer.render(scene, camera);
-      dofQuad.material.uniforms.focus.value = camera.position.distanceTo(hero.holder.position);
-      renderer.setRenderTarget(hdTarget);
-      dofQuad.render(renderer);
+      if (quality.dof) {
+        dofQuad.material.uniforms.strength.value = settings.look === 'hd2d' ? 1 : 0.45;
+        renderer.setRenderTarget(inkTarget);
+        renderer.render(scene, camera);
+        dofQuad.material.uniforms.focus.value = camera.position.distanceTo(hero.holder.position);
+        renderer.setRenderTarget(hdTarget);
+        dofQuad.render(renderer);
+      } else {
+        renderer.setRenderTarget(hdTarget);
+        renderer.render(scene, camera);
+      }
       hdBloom.render(renderer, null, hdTarget);
       renderer.setRenderTarget(null);
       grade.material.uniforms.tDiffuse.value = hdTarget.texture;
       grade.material.uniforms.time.value = gameTime % 100;
       gradeQuad.render(renderer);
-    } else if (settings.look === 'pixel') {
-      renderer.setRenderTarget(pixTarget);
-      renderer.render(scene, camera);
-      renderer.setRenderTarget(null);
-      pixQuad.render(renderer);
     } else {
+      updateOcclusion(W(), H());
       grade.uniforms.time.value = gameTime % 100;
       composer.render();
     }
     frames++;
     if (performance.now() - fpsAt > 1000) {
       fpsEl.textContent = frames + ' fps';
+      // struggling machine: point at the quality setting once
+      slowSeconds = frames < 28 ? slowSeconds + 1 : 0;
+      if (slowSeconds === 5 && settings.quality !== 'low' && !TEST_MODE) toast('Running slow? Try Quality: Low in the panel (H shows it).', 5);
       frames = 0;
       fpsAt = performance.now();
     }
@@ -1435,10 +2628,11 @@ function start() {
     renderer.setAnimationLoop(frame);
   }
 
-  window.addEventListener('resize', () => {
+  function onResize() {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
+    composer.setPixelRatio(pixelRatio);
     composer.setSize(window.innerWidth, window.innerHeight);
     inkTarget.setSize(W(), H());
     inkQuad.material.uniforms.res.value.set(W(), H());
@@ -1448,9 +2642,12 @@ function start() {
     pixTarget.setSize(Math.floor(window.innerWidth / PIXEL), Math.floor(window.innerHeight / PIXEL));
     pixQuad.material.uniforms.res.value.set(pixTarget.width, pixTarget.height);
     pMat.uniforms.scale.value = window.innerHeight * 0.9;
-  });
+  }
+  window.addEventListener('resize', onResize);
 
-  window.proto = { hero, wisps, useSkill, pointer, camera, setPreset, setLook, renderer, obstacles,
+  window.proto = { hero, enemies, boss, quest, useSkill, pointer, camera, setPreset, setLook, setQuality, renderer, obstacles,
+    talk: talkToLumen, advance: () => dialog && advanceDialog(), cam,
     sizes: () => Object.fromEntries(MODEL_IDS.map(id => [id, modelSize(id).size.toArray().map(v => +v.toFixed(2))])),
-    moveTo: (x, z) => { hero.target = new THREE.Vector3(x, 0, z); } };
+    moveTo: (x, z) => { hero.target = new THREE.Vector3(x, 0, z); },
+    teleport: (x, z) => { hero.holder.position.set(x, 0, z); cam.focus.set(x, 1, z); } };
 }
