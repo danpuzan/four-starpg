@@ -223,4 +223,7 @@ Every class shares the same skeleton; each class changes what fighting, loot and
 - 2026-12-07: Phone controls tried and reverted (PC-first). Clicking an NPC or the Talk prompt talks.
 - 2026-12-07: Phase 2 started: levels, 5 star-themed rarities, luck + visible bad-luck protection, Starstruck champions,
   item powers as chase items, inventory with comparison tooltips, stardust from salvage. Saving: options written up, not built.
+- 2026-12-07: Online direction: cross-device saves + multiplayer at launch, all on free tiers. Private worlds (Diablo/PoE
+  style, invite-only parties of ~1-4), not one shared world. Leaning: Supabase (login + saves) + Cloudflare Durable Objects
+  (one object per private world) + nightly backup via GitHub Actions. Not built yet; no export codes.
 - Next up: Dan plays the loot loop; then the saving decision, a vendor/crafting use for stardust, and a skill-tree or learned-skills plan.
