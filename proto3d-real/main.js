@@ -1,15 +1,14 @@
 // Four-StaRPG 3D quest test: "The First Star".
 // One small region played start to finish: Elder Lumen at his campfire sends you after three star fragments,
 // the fragments open the sealed ruin gate, and the Hollow Warden guards the fallen star beyond it.
-// Art: photo-scanned CC0 models (Poly Haven) under real night-sky lighting, with switchable looks
-// (Hybrid, realistic, ink & wash, HD-2D pixel hero, pixel 3D). 1 world unit = 1 meter. North = -Z.
+// Art: photo-scanned CC0 models (Poly Haven) under real night-sky lighting, with two looks: Hybrid (3D hero)
+// and Pixel hero (HD-2D). Fixed PoE-style camera or combat-aware Auto camera; low cinematic angles only in cutscenes.
+// 1 world unit = 1 meter. North = -Z.
 
 import * as THREE from 'three';
 import { GLTFLoader } from '../lib3d/jsm/loaders/GLTFLoader.js';
 import { RGBELoader } from '../lib3d/jsm/loaders/RGBELoader.js';
 import { mergeBufferGeometries } from '../lib3d/jsm/utils/BufferGeometryUtils.js';
-import { EffectComposer } from '../lib3d/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from '../lib3d/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from '../lib3d/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from '../lib3d/jsm/postprocessing/UnrealBloomPass.js';
 import { FullScreenQuad } from '../lib3d/jsm/postprocessing/Pass.js';
@@ -17,11 +16,10 @@ import { FullScreenQuad } from '../lib3d/jsm/postprocessing/Pass.js';
 const params = new URLSearchParams(location.search);
 const TEST_MODE = params.has('test');   // headless tests: drive frames with timers instead of the screen refresh
 
+// the camera never turns: it always looks north, like Path of Exile, so the level art can be built around it
 const PRESETS = {
   arpg: { pitch: 50, dist: 13, fov: 40 },
-  low: { pitch: 17, dist: 8, fov: 38 },
   auto: { pitch: 26, dist: 9.5, fov: 36, auto: true },   // low while exploring, rises to ARPG height in a fight
-  top: { pitch: 80, dist: 16, fov: 40 },
 };
 const QUALITY = {
   low: { ratio: 0.75, shadows: false, post: false, dof: false, particles: 0.4 },
@@ -29,11 +27,14 @@ const QUALITY = {
   high: { ratio: Math.min(window.devicePixelRatio, 1.5), shadows: true, shadowSize: 2048, post: true, dof: true, particles: 1 },
 };
 const HERO = { speed: 5.2, maxHp: 100, regenCombat: 1, regenRest: 12, restDelay: 3 };
+// Pacing sits between WoW and PoE: every swing is a committed, readable move (windup, strike, follow-through),
+// but each one hits hard and wide, so a pack of normal enemies falls in a few seconds.
+// Slash: `windup` seconds of raising the sword, the hit lands at the end, `lock` = total time you are rooted.
 const SKILLS = {
-  q: { cooldown: 0.4, lock: 0.26, damage: 14, range: 2.6 },
-  w: { cooldown: 0.5, lock: 0.22, damage: 18, speed: 18, range: 16 },
-  e: { cooldown: 1.1, lock: 0.24, distance: 5.5 },
-  r: { cooldown: 3, lock: 0.35, damage: 12, radius: 5 },
+  q: { cooldown: 0.75, lock: 0.5, windup: 0.17, damage: 24, range: 2.9 },
+  w: { cooldown: 1.2, lock: 0.3, damage: 26, speed: 17, range: 16 },
+  e: { cooldown: 2.5, lock: 0.24, distance: 5.5 },
+  r: { cooldown: 6, lock: 0.4, damage: 22, radius: 5 },
 };
 // WoW-style aggro: enemies only notice you inside `aggro`, call packmates within `social`,
 // and give up (evade, heal to full) when dragged further than `leash` from home
@@ -178,7 +179,9 @@ function start() {
 
   // far plane just past where the fog swallows everything: nothing beyond it is drawn at all
   const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 90);
-  const cam = { pitch: 50, dist: 13, yaw: 0, yawTarget: 0, zoom: 1, shake: 0, focus: new THREE.Vector3(), auto: false, combat: 0, boss: 0, orbitPitch: 0 };
+  const cam = { pitch: 50, dist: 13, zoom: 1, shake: 0, focus: new THREE.Vector3(), auto: false, combat: 0, boss: 0 };
+  // a cutscene borrows the camera for a few seconds: { focus(), yaw, pitch, dist, start, seconds }
+  let cine = null;
 
   // ---------- lights ----------
   scene.add(new THREE.HemisphereLight(0x34446e, 0x0c0a08, 0.12));
@@ -200,11 +203,14 @@ function start() {
     return light;
   }
 
-  // ---------- see-through circle ----------
-  // Anything standing between the camera and the hero (trees, walls, cliffs) dissolves in a soft dithered
-  // circle around him, so the camera can swing freely without the view ever being blocked.
+  // ---------- keeping the hero visible ----------
+  // Three layers, the way fixed-camera ARPGs do it:
+  // 1. level design: trees on the camera side of any open ground are grown short (see the forest below),
+  // 2. anything still between the camera and the hero is cut away in a soft oval around him,
+  // 3. if he is hidden anyway, his silhouette shows through (like Diablo / WoW).
+  const OCC_RADIUS = 0.22;
   const occ = {
-    occCenter: { value: new THREE.Vector2(0.5, 0.5) }, occDepth: { value: 0 }, occRadius: { value: 0.14 },
+    occCenter: { value: new THREE.Vector2(0.5, 0.5) }, occDepth: { value: 0 }, occRadius: { value: OCC_RADIUS },
     occAspect: { value: 1 }, occRes: { value: new THREE.Vector2(1, 1) },
   };
   const seeThroughDone = new WeakSet();
@@ -226,11 +232,15 @@ function start() {
           uniform vec2 occRes;`)
         .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
           if (occRadius > 0.0 && vOccDepth < occDepth) {
-            vec2 q = (gl_FragCoord.xy / occRes - occCenter) * vec2(occAspect, 1.0);
-            float fade = smoothstep(occRadius, occRadius * 0.55, length(q)) * smoothstep(0.0, 1.5, occDepth - vOccDepth);
-            vec2 cell = mod(floor(gl_FragCoord.xy), 2.0);
-            float threshold = (cell.x * 2.0 + cell.y + 0.5) / 4.0;
-            if (fade > threshold) discard;
+            // an upright oval: things in front of the hero cover him from below and above on screen
+            vec2 q = (gl_FragCoord.xy / occRes - occCenter) * vec2(occAspect, 0.75);
+            float fade = smoothstep(occRadius, occRadius * 0.4, length(q)) * smoothstep(0.0, 1.0, occDepth - vOccDepth);
+            // 4x4 ordered dither: a fine, even screen instead of a coarse checkerboard
+            vec2 p4 = mod(floor(gl_FragCoord.xy), 4.0);
+            vec2 a2 = mod(p4, 2.0);
+            vec2 b2 = floor(p4 / 2.0);
+            float bayer = 4.0 * mod(2.0 * a2.x + 3.0 * a2.y, 4.0) + mod(2.0 * b2.x + 3.0 * b2.y, 4.0);
+            if (fade > (bayer + 0.5) / 16.0) discard;
           }`);
     };
     material.customProgramCacheKey = () => 'seeThrough';
@@ -587,6 +597,9 @@ function start() {
   const firMat = seeThrough(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, envMapIntensity: 0.25 }));
   const nearFirs = [];
   const farFirs = [];
+  // the camera always looks north, so a tall tree just south of open ground would stand between it and the hero:
+  // those spots grow young, short firs instead (PoE builds its levels the same way)
+  const facesOpenGround = (x, z) => [2.5, 5, 7.5].some(k => openAt(x, z - k) && inPlayArea(x, z - k));
   for (let gx = -46; gx <= 46; gx += 2.6) {
     for (let gz = -80; gz <= 62; gz += 2.6) {
       const x = gx + (Math.random() - 0.5) * 2.2;
@@ -595,7 +608,8 @@ function start() {
       const inside = inPlayArea(x, z);
       if (Math.random() > (inside ? 0.45 : 0.7)) continue;
       if (inside && obstacles.some(o => Math.hypot(o.x - x, o.z - z) < o.r + 1)) continue;
-      const s = inside ? 0.9 + Math.random() * 0.7 : 1.1 + Math.random() * 1.3;
+      let s = inside ? 0.9 + Math.random() * 0.7 : 1.1 + Math.random() * 1.3;
+      if (facesOpenGround(x, z)) s = 0.3 + Math.random() * 0.12;
       (Math.hypot(x, z - (-7)) < 60 ? nearFirs : farFirs).push({ x, z, s });
       if (inside) obstacles.push({ x, z, r: 0.55 });
     }
@@ -726,55 +740,172 @@ function start() {
   });
 
   // ---------- the wanderer: a code-built placeholder hero (your drawn or modeled hero replaces this) ----------
-  const cloth = new THREE.MeshStandardMaterial({ color: 0x24232b, roughness: 0.95, envMapIntensity: 0.3 });
-  const darkCloth = new THREE.MeshStandardMaterial({ color: 0x15141a, roughness: 1, envMapIntensity: 0.2 });
-  const scarfMat = new THREE.MeshStandardMaterial({ color: 0x6e2a1d, roughness: 0.9, envMapIntensity: 0.3 });
-  const steel = new THREE.MeshStandardMaterial({ color: 0xb8c0cc, metalness: 1, roughness: 0.28, envMapIntensity: 1.2 });
+  // A jointed rig (hips, torso, head, shoulders, elbows, hips, knees) so walking and sword swings move the whole body.
+  const cloth = new THREE.MeshStandardMaterial({ color: 0x1d1c23, roughness: 0.95, envMapIntensity: 0.3, side: THREE.DoubleSide });
+  const darkCloth = new THREE.MeshStandardMaterial({ color: 0x121117, roughness: 1, envMapIntensity: 0.2 });
+  const leather = new THREE.MeshStandardMaterial({ color: 0x33261c, roughness: 0.75, envMapIntensity: 0.35 });
+  const plate = new THREE.MeshStandardMaterial({ color: 0x4d525b, metalness: 0.9, roughness: 0.42, envMapIntensity: 0.9 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0xb8c0cc, metalness: 1, roughness: 0.26, envMapIntensity: 1.2 });
   const eyeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.7, 2.6, 3.2), toneMapped: false });
+  const limb = (r1, r2, len, mat, seg = 8) => {
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(r1, r2, len, seg), mat);
+    m.position.y = -len / 2;   // hangs down from its joint
+    return m;
+  };
+  const joint = (x, y, z, ...children) => {
+    const g = new THREE.Group();
+    g.position.set(x, y, z);
+    g.add(...children);
+    return g;
+  };
 
-  const hero = { holder: new THREE.Group(), body: new THREE.Group(), hp: HERO.maxHp, target: null, lockUntil: 0, dodge: null, dead: false, swing: 0, wantTalk: false };
+  const hero = { holder: new THREE.Group(), body: new THREE.Group(), hp: HERO.maxHp, target: null, lockUntil: 0, dodge: null, dead: false,
+    slash: null, wantTalk: false, rig: {} };
   {
-    const cloak = new THREE.Mesh(lathe([[0.001, 0], [0.44, 0.02], [0.4, 0.45], [0.31, 0.95], [0.24, 1.22], [0.15, 1.36], [0.001, 1.38]], 20), cloth);
-    cloak.scale.z = 0.8;
-    const hood = new THREE.Mesh(new THREE.SphereGeometry(0.2, 18, 14), cloth);
-    hood.position.set(0, 1.5, -0.02);
-    hood.scale.set(1, 1.15, 1.1);
-    const hoodTip = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.3, 10), cloth);
-    hoodTip.position.set(0, 1.62, -0.16);
-    hoodTip.rotation.x = -1.1;
-    const face = new THREE.Mesh(new THREE.CircleGeometry(0.12, 16), new THREE.MeshBasicMaterial({ color: 0x020203 }));
-    face.position.set(0, 1.48, 0.2);
-    const eyes = [-0.045, 0.045].map((ex) => {
-      const e = new THREE.Mesh(new THREE.SphereGeometry(0.018, 8, 6), eyeMat);
-      e.position.set(ex, 1.5, 0.205);
+    const rig = hero.rig;
+    // legs: thigh -> knee -> boot
+    rig.legs = [-1, 1].map((side) => {
+      const boot = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.09, 0.24), leather);
+      boot.position.set(0, -0.43, 0.04);
+      const greave = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.05, 0.26, 8, 1, true), plate);
+      greave.position.set(0, -0.2, 0.012);
+      const knee = joint(0, -0.44, 0, limb(0.055, 0.045, 0.42, darkCloth), greave, boot);
+      const kneeCap = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), plate);
+      kneeCap.position.set(0, -0.43, 0.04);
+      const thigh = joint(side * 0.1, 0.95, 0, limb(0.075, 0.058, 0.44, darkCloth), kneeCap, knee);
+      return { thigh, knee };
+    });
+    // hips: belt, a skirt of leather strips over the thighs
+    const hips = joint(0, 0.95, 0);
+    const belt = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.03, 6, 16), leather);
+    belt.rotation.x = Math.PI / 2;
+    belt.scale.set(1, 0.8, 1);
+    const skirt = new THREE.Mesh(jitter(new THREE.CylinderGeometry(0.18, 0.27, 0.42, 12, 2, true), 0.02), cloth);
+    skirt.position.y = -0.2;
+    skirt.scale.z = 0.8;
+    hips.add(belt, skirt);
+    // torso: dark plate over leather, pauldrons, gorget
+    const torso = joint(0, 0.97, 0);
+    const chest = new THREE.Mesh(lathe([[0.001, 0], [0.16, 0.01], [0.17, 0.15], [0.215, 0.36], [0.2, 0.5], [0.12, 0.58], [0.001, 0.6]], 16), plate);
+    chest.scale.z = 0.72;
+    const tabard = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.5, 1, 4), new THREE.MeshStandardMaterial({ color: 0x5a1f18, roughness: 0.9, envMapIntensity: 0.3, side: THREE.DoubleSide }));
+    tabard.position.set(0, -0.08, 0.16);
+    hero.tabard = tabard;
+    const pauldrons = [-1, 1].map((side) => {
+      const g = new THREE.Group();
+      for (let i = 0; i < 2; i++) {
+        const p = new THREE.Mesh(new THREE.SphereGeometry(0.13 - i * 0.02, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), plate);
+        p.position.set(side * 0.02 * i, -i * 0.06, 0);
+        p.scale.set(1.1, 0.75, 1);
+        g.add(p);
+      }
+      g.position.set(side * 0.24, 0.52, 0);
+      g.rotation.z = -side * 0.45;
+      return g;
+    });
+    const gorget = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 0.1, 12), plate);
+    gorget.position.y = 0.6;
+    // head: deep hood, shadowed face, a cloth mask and two cold eyes
+    const hood = new THREE.Mesh(new THREE.SphereGeometry(0.15, 16, 12), cloth);
+    hood.scale.set(1, 1.12, 1.15);
+    const hoodPeak = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.2, 10), cloth);
+    hoodPeak.position.set(0, 0.1, -0.1);
+    hoodPeak.rotation.x = -1.2;
+    const face = new THREE.Mesh(new THREE.CircleGeometry(0.095, 16), new THREE.MeshBasicMaterial({ color: 0x020203 }));
+    face.position.set(0, -0.01, 0.15);
+    const mask = new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 8, 0, Math.PI * 2, Math.PI * 0.55, Math.PI * 0.45), darkCloth);
+    mask.position.set(0, 0.0, 0.07);
+    mask.scale.set(0.95, 1, 1);
+    const eyes = [-0.035, 0.035].map((ex) => {
+      const e = new THREE.Mesh(new THREE.SphereGeometry(0.013, 8, 6), eyeMat);
+      e.position.set(ex, 0.015, 0.155);
       return e;
     });
-    const scarf = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.7, 0.03), scarfMat);
-    scarf.geometry.translate(0, -0.35, 0);
-    scarf.position.set(0.1, 1.34, -0.2);
-    hero.scarf = scarf;
-    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.6, 8), darkCloth);
-    arm.position.set(0.32, 1.0, 0.05);
-    arm.rotation.z = 0.25;
-    // the sword hangs from a pivot at the hand so slashes swing it
+    const head = joint(0, 0.76, 0.01, hood, hoodPeak, face, mask, ...eyes);
+    // arms: shoulder -> elbow -> hand; the sword sits in the right hand
+    rig.arms = [-1, 1].map((side) => {
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 6), leather);
+      hand.position.y = -0.3;
+      const vambrace = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.045, 0.2, 8, 1, true), plate);
+      vambrace.position.y = -0.17;
+      const elbow = joint(0, -0.3, 0, limb(0.045, 0.04, 0.29, darkCloth), vambrace, hand);
+      const shoulder = joint(side * 0.25, 0.48, 0, limb(0.055, 0.047, 0.3, darkCloth), elbow);
+      shoulder.rotation.z = side * 0.12;
+      return { shoulder, elbow };
+    });
     const swordPivot = new THREE.Group();
-    swordPivot.position.set(0.38, 0.78, 0.12);
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.95, 0.012), steel);
-    blade.position.y = -0.55;
-    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.035, 0.05), steel);
-    guard.position.y = -0.06;
-    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.18, 6), darkCloth);
+    swordPivot.position.y = -0.31;
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.8, 0.012), steel);
+    blade.position.y = 0.55;
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.11, 4), steel);
+    tip.position.y = 1.0;
+    tip.rotation.y = Math.PI / 4;
+    tip.scale.z = 0.3;
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.035, 0.05), plate);
+    guard.position.y = 0.14;
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.2, 6), leather);
     grip.position.y = 0.03;
-    swordPivot.add(blade, guard, grip);
-    swordPivot.rotation.x = 0.35;
+    const pommel = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), plate);
+    pommel.position.y = -0.08;
+    swordPivot.add(blade, tip, guard, grip, pommel);
+    rig.arms[1].elbow.add(swordPivot);
     hero.sword = swordPivot;
-    hero.body.add(cloak, hood, hoodTip, face, ...eyes, scarf, arm, swordPivot);
+    hero.blade = blade;
+    // the cape hangs from the shoulders and is bent every frame by speed and wind (see updateCape)
+    const capeGeo = new THREE.PlaneGeometry(0.42, 1.05, 6, 12);
+    capeGeo.translate(0, -0.525, 0);
+    const capePos = capeGeo.attributes.position;
+    for (let i = 0; i < capePos.count; i++) {
+      // ragged hem
+      if (capePos.getY(i) < -1.0) capePos.setY(i, capePos.getY(i) + Math.random() * 0.14);
+      const x = capePos.getX(i) * (1 + (-capePos.getY(i)) * 0.3);   // flares toward the hem
+      capePos.setX(i, x);
+      capePos.setZ(i, -x * x * 1.6);   // wraps around the back instead of hanging like a board
+    }
+    const cape = new THREE.Mesh(capeGeo, cloth);
+    cape.position.set(0, 0.56, -0.12);
+    // a short ragged mantle over the shoulders, under the hood
+    const mantle = new THREE.Mesh(jitter(lathe([[0.1, 0.24], [0.24, 0.14], [0.33, 0.0], [0.35, -0.1]], 16), 0.018), cloth);
+    mantle.position.y = 0.5;
+    mantle.scale.z = 0.78;
+    hero.cape = { mesh: cape, base: Float32Array.from(capePos.array), sway: 0 };
+    torso.add(chest, tabard, ...pauldrons, gorget, mantle, head, cape, ...rig.arms.map(a => a.shoulder));
+    Object.assign(rig, { hips, torso, head });
+    hero.body.add(hips, torso, ...rig.legs.map(l => l.thigh));
     hero.body.traverse(o => { if (o.isMesh && o.material !== eyeMat) o.castShadow = true; });
     hero.body.traverse(o => o.layers.set(1));   // layer 1 = the hero, so HD-2D can draw him separately
     hero.holder.add(hero.body);
     hero.holder.position.set(START.x, 0, START.z);
     hero.holder.rotation.y = Math.PI;
     scene.add(hero.holder);
+  }
+  // x-ray silhouette: drawn only where something stands in front of the hero (layer 2, Hybrid look only)
+  const silhouetteMat = new THREE.MeshBasicMaterial({ color: 0x3f8fae, depthFunc: THREE.GreaterDepth, depthWrite: false, fog: false });
+  const heroMeshes = [];
+  hero.body.traverse((o) => { if (o.isMesh) heroMeshes.push(o); });
+  for (const o of heroMeshes) {
+    o.renderOrder = 2;   // after the world and the silhouette, so his visible parts paint over it
+    const ghost = new THREE.Mesh(o.geometry, silhouetteMat);
+    ghost.renderOrder = 1;
+    ghost.layers.set(2);
+    o.add(ghost);
+  }
+  function updateCape(dt, speed) {
+    // the faster he moves, the further the cape lifts behind him; it always ripples a little
+    const c = hero.cape;
+    c.sway += (speed - c.sway) * Math.min(1, dt * 4);
+    const pos = c.mesh.geometry.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = c.base[i * 3];
+      const y = c.base[i * 3 + 1];
+      const z = c.base[i * 3 + 2];
+      const down = -y;
+      const lift = down * down * (0.12 + c.sway * 0.09);
+      const ripple = Math.sin(gameTime * (3 + c.sway) + down * 5 + x * 4) * 0.035 * down * (0.4 + c.sway * 0.2);
+      pos.setXYZ(i, x, y + lift * 0.35, z - lift - ripple);
+    }
+    pos.needsUpdate = true;
+    c.mesh.geometry.computeVertexNormals();
   }
   const heroLight = new THREE.PointLight(0x7fd8ff, 0.5, 3.5, 2);
   scene.add(heroLight);
@@ -1210,74 +1341,262 @@ function start() {
   const bossAdds = [[-7, -40], [7, -40]].map(([x, z]) => addEnemy('wisp', x, z, 'boss', true));
 
   // ---------- the Hollow Warden: guardian of the fallen star ----------
-  const bossCloth = new THREE.MeshStandardMaterial({ color: 0x0e0c10, roughness: 1, envMapIntensity: 0.25 });
-  const ironMat = new THREE.MeshStandardMaterial({ color: 0x2b2a2e, metalness: 0.85, roughness: 0.5, envMapIntensity: 0.8 });
-  const bossEyeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 0.6, 0.25), toneMapped: false });
+  // Built after Dan's ink sketch: a hunched brute with knuckle-dragging forearms, a horned, spiked bone mask
+  // with hollow white eyes, rock growths on the shoulders and a ragged loincloth. Ash-grey stone-flesh with
+  // ember cracks that burn hotter in phase 2. Every limb is a joint, so it squats, leaps, smashes and roars.
   const bossHome = new THREE.Vector3(ARENA.x, 0, ARENA.z - 2.5);
-  const boss = { type: 'boss', root: new THREE.Group(), body: new THREE.Group(), hp: BOSS.hp, maxHp: BOSS.hp, hitR: 1.3, hitY: 2.6,
-    state: 'sleep', stateAt: 0, phase: 1, attack: null, nextAttack: 0, pulse: 0, lastStep: 0, roared: false };
-  {
-    const robe = new THREE.Mesh(jitter(lathe([[0.001, 0], [1.15, 0.04], [0.95, 0.9], [0.88, 1.9], [1.15, 2.75], [1.0, 3.05], [0.45, 3.3], [0.001, 3.32]], 14), 0.09), bossCloth);
-    robe.scale.z = 0.72;
-    const pauldronMat = stone(1.6, 1.6, 1.6);
-    const pauldrons = [-1, 1].map((side) => {
-      const p = new THREE.Mesh(new THREE.SphereGeometry(0.55, 10, 8, 0, Math.PI * 2, 0, Math.PI / 2), pauldronMat);
-      p.position.set(side * 0.95, 2.95, 0);
-      p.scale.set(1.15, 0.85, 1);
-      p.rotation.z = -side * 0.35;
-      return p;
-    });
-    const hood = new THREE.Mesh(new THREE.SphereGeometry(0.46, 14, 10), bossCloth);
-    hood.position.set(0, 3.55, 0.25);
-    hood.scale.set(1, 1.15, 1.1);
-    const face = new THREE.Mesh(new THREE.CircleGeometry(0.3, 16), new THREE.MeshBasicMaterial({ color: 0x010101 }));
-    face.position.set(0, 3.5, 0.75);
-    const eyes = [-0.12, 0.12].map((ex) => {
-      const e = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), bossEyeMat);
-      e.position.set(ex, 3.56, 0.77);
-      return e;
-    });
-    // a crown of broken iron spikes
-    const crown = [];
-    for (let i = 0; i < 7; i++) {
-      const a = (i / 6 - 0.5) * 2.4;
-      const h = [0.7, 1.0, 0.55, 1.25, 0.6, 0.95, 0.75][i];
-      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.07, h, 5), ironMat);
-      spike.position.set(Math.sin(a) * 0.38, 3.85 + h / 2, 0.2 - Math.cos(a) * 0.3 + 0.1);
-      spike.rotation.z = -Math.sin(a) * 0.35;
-      spike.rotation.x = -0.25;
-      crown.push(spike);
+  const boss = { type: 'boss', root: new THREE.Group(), body: new THREE.Group(), hp: BOSS.hp, maxHp: BOSS.hp, hitR: 1.5, hitY: 2.8,
+    state: 'sleep', stateAt: 0, phase: 1, attack: null, nextAttack: 0, pulse: 0, lastStep: 0, roared: false, rig: {} };
+  function skinTextures() {
+    // mottled ash skin (color) and a web of cracks (glow), painted once on canvases
+    const size = 512;
+    const skin = document.createElement('canvas');
+    const glow = document.createElement('canvas');
+    skin.width = skin.height = glow.width = glow.height = size;
+    const s = skin.getContext('2d');
+    const gl = glow.getContext('2d');
+    s.fillStyle = '#5b5650';
+    s.fillRect(0, 0, size, size);
+    for (let i = 0; i < 900; i++) {
+      const v = 60 + Math.random() * 60;
+      s.fillStyle = `rgba(${v},${v * 0.95},${v * 0.9},0.18)`;
+      s.beginPath();
+      s.arc(Math.random() * size, Math.random() * size, 4 + Math.random() * 26, 0, Math.PI * 2);
+      s.fill();
     }
-    // the stolen starlight burns in its chest, turned red
-    const core = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 10), glowMat([3.2, 0.5, 0.35]));
-    core.position.set(0, 2.5, 0.72);
-    boss.core = core;
-    const arms = [-1, 1].map((side) => {
-      const pivot = new THREE.Group();
-      pivot.position.set(side * 1.2, 2.85, 0.1);
-      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.24, 1.9, 8), bossCloth);
-      arm.position.y = -0.95;
-      pivot.add(arm);
-      for (let i = 0; i < 4; i++) {
-        const claw = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.5, 5), boneMat);
-        claw.position.set((i - 1.5) * 0.09, -2.05, 0.05);
-        claw.rotation.x = Math.PI + 0.3;
-        pivot.add(claw);
+    gl.fillStyle = '#000';
+    gl.fillRect(0, 0, size, size);
+    for (let c = 0; c < 26; c++) {
+      let x = Math.random() * size;
+      let y = Math.random() * size;
+      let a = Math.random() * Math.PI * 2;
+      const steps = 8 + Math.random() * 18;
+      for (let i = 0; i < steps; i++) {
+        const nx = x + Math.cos(a) * 14;
+        const ny = y + Math.sin(a) * 14;
+        for (const [ctx, color, w] of [[s, 'rgba(18,12,10,0.9)', 3], [gl, '#ff6a2a', 1.6]]) {
+          ctx.strokeStyle = color;
+          ctx.lineWidth = w * (1 - i / steps * 0.6);
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(nx, ny);
+          ctx.stroke();
+        }
+        x = nx;
+        y = ny;
+        a += (Math.random() - 0.5) * 1.1;
       }
-      return pivot;
+    }
+    const map = new THREE.CanvasTexture(skin);
+    map.encoding = THREE.sRGBEncoding;
+    const emissiveMap = new THREE.CanvasTexture(glow);
+    emissiveMap.encoding = THREE.sRGBEncoding;
+    return { map, emissiveMap };
+  }
+  const skinTex = skinTextures();
+  const rockNormal = TEX.wall.normalMap.clone();
+  rockNormal.repeat.set(2, 2);
+  rockNormal.needsUpdate = true;
+  const bossSkin = new THREE.MeshStandardMaterial({ ...skinTex, normalMap: rockNormal, normalScale: new THREE.Vector2(0.8, 0.8),
+    color: 0x8a8580, roughness: 0.82, emissive: 0xff5020, emissiveIntensity: 0.55, envMapIntensity: 0.35 });
+  // the mask is painted like the sketch: bone with ink cracks and hatching
+  function maskTexture() {
+    const c = document.createElement('canvas');
+    c.width = c.height = 256;
+    const g = c.getContext('2d');
+    g.fillStyle = '#d6ccb9';
+    g.fillRect(0, 0, 256, 256);
+    g.strokeStyle = 'rgba(20,16,12,0.7)';
+    g.lineWidth = 1;
+    for (let i = 0; i < 140; i++) {   // hatching, denser toward the lower half
+      const x = Math.random() * 256;
+      const y = 90 + Math.random() * 166;
+      g.beginPath();
+      g.moveTo(x, y);
+      g.lineTo(x + 3, y + 10 + Math.random() * 14);
+      g.stroke();
+    }
+    g.lineWidth = 1.5;
+    for (let i = 0; i < 14; i++) {   // cracks
+      let x = Math.random() * 256;
+      let y = Math.random() * 256;
+      g.beginPath();
+      g.moveTo(x, y);
+      for (let k = 0; k < 6; k++) {
+        x += (Math.random() - 0.5) * 30;
+        y += (Math.random() - 0.3) * 24;
+        g.lineTo(x, y);
+      }
+      g.stroke();
+    }
+    const t = new THREE.CanvasTexture(c);
+    t.encoding = THREE.sRGBEncoding;
+    return t;
+  }
+  const bossBone = new THREE.MeshStandardMaterial({ map: maskTexture(), color: 0xffffff, roughness: 0.6, envMapIntensity: 0.45,
+    normalMap: rockNormal, normalScale: new THREE.Vector2(0.3, 0.3) });
+  const obsidian = new THREE.MeshStandardMaterial({ color: 0x0c0b0e, roughness: 0.3, metalness: 0.4, envMapIntensity: 0.9 });
+  const ragMat = new THREE.MeshStandardMaterial({ color: 0x2a221c, roughness: 1, envMapIntensity: 0.25, side: THREE.DoubleSide });
+  const holeMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
+  const bossEyeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 2.4, 2.2), toneMapped: false });
+  const ironMat = new THREE.MeshStandardMaterial({ color: 0x2b2a2e, metalness: 0.85, roughness: 0.5, envMapIntensity: 0.8 });
+  // a muscle: a squashed, slightly lumpy sphere
+  function muscle(sx, sy, sz, x, y, z, mat = bossSkin) {
+    const m = new THREE.Mesh(jitter(new THREE.SphereGeometry(1, 16, 12), 0.025), mat);
+    m.scale.set(sx, sy, sz);
+    m.position.set(x, y, z);
+    return m;
+  }
+  // a horn or spike: a cone bent along its length
+  function horn(radius, length, bend, mat) {
+    const geo = new THREE.ConeGeometry(radius, length, 8, 10);
+    geo.translate(0, length / 2, 0);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const t = pos.getY(i) / length;
+      pos.setZ(i, pos.getZ(i) - bend * t * t * length);
+    }
+    geo.computeVertexNormals();
+    return new THREE.Mesh(geo, mat);
+  }
+  {
+    const rig = boss.rig;
+    // legs: thigh -> knee -> foot, splayed in a squat
+    rig.legs = [-1, 1].map((side) => {
+      const foot = new THREE.Group();
+      foot.position.y = -0.95;
+      foot.add(muscle(0.3, 0.16, 0.42, 0, -0.02, 0.14));
+      for (let i = 0; i < 4; i++) foot.add(muscle(0.075, 0.07, 0.09, (i - 1.5) * 0.13, -0.08, 0.53));
+      const knee = joint(0, -1.0, 0, muscle(0.27, 0.55, 0.3, 0, -0.45, -0.05), muscle(0.2, 0.35, 0.22, 0, -0.32, -0.16), foot);
+      const kneeCap = muscle(0.2, 0.2, 0.18, 0, -0.98, 0.14);
+      const thigh = joint(side * 0.55, 0, 0, muscle(0.36, 0.62, 0.4, 0, -0.48, 0.02), kneeCap, knee);
+      return { thigh, knee, foot, side };
     });
-    // a cleaver of ruin stone in its right hand
-    const weapon = new THREE.Group();
-    weapon.position.set(0, -1.95, 0.1);
-    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.9, 6), ironMat);
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.75, 3.0, 0.14), stone(0.75, 3, 0.14));
-    blade.position.y = 1.9;
-    handle.position.y = 0.1;
-    weapon.add(handle, blade);
-    weapon.rotation.x = Math.PI / 2 + 0.2;   // the blade points forward from the fist
-    arms[1].add(weapon);
-    boss.arms = arms;
-    boss.body.add(robe, ...pauldrons, hood, face, ...eyes, ...crown, core, ...arms);
+    const hips = joint(0, 1.85, 0);
+    hips.add(muscle(0.75, 0.42, 0.5, 0, 0.05, 0));
+    // ragged loincloth on a rope belt
+    const belt = new THREE.Mesh(new THREE.TorusGeometry(0.72, 0.06, 6, 20), ragMat);
+    belt.rotation.x = Math.PI / 2;
+    belt.scale.set(1, 0.7, 1);
+    belt.position.y = 0.25;
+    hips.add(belt);
+    rig.cloths = [1, -1].map((front) => {
+      const geo = new THREE.PlaneGeometry(0.85, 1.15, 5, 6);
+      geo.translate(0, -0.575, 0);
+      const pos = geo.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        if (pos.getY(i) < -1.1) pos.setY(i, pos.getY(i) + Math.random() * 0.35);   // torn hem
+        pos.setX(i, pos.getX(i) * (1 - pos.getY(i) * 0.25));
+        pos.setZ(i, (Math.random() - 0.5) * 0.04);
+      }
+      geo.computeVertexNormals();
+      const flap = new THREE.Mesh(geo, ragMat);
+      flap.position.set(0, 0.22, front * 0.52);
+      hips.add(flap);
+      return flap;
+    });
+    // torso, leaning forward from the hips like a gorilla
+    const torso = joint(0, 0.1, 0);
+    torso.add(
+      muscle(0.62, 0.5, 0.48, 0, 0.45, 0.08),                        // belly
+      muscle(0.95, 0.66, 0.62, 0, 1.15, 0),                          // ribcage
+      muscle(0.5, 0.36, 0.3, -0.38, 1.3, 0.38), muscle(0.5, 0.36, 0.3, 0.38, 1.3, 0.38),   // pecs
+      muscle(0.42, 0.8, 0.45, -0.62, 1.0, -0.1), muscle(0.42, 0.8, 0.45, 0.62, 1.0, -0.1), // lats
+      muscle(0.9, 0.48, 0.58, 0, 1.72, -0.18),                       // trapezius hump
+    );
+    // abdominal plates
+    for (let r = 0; r < 3; r++) for (const sx of [-1, 1]) torso.add(muscle(0.17, 0.12, 0.1, sx * 0.17, 0.78 - r * 0.22, 0.5 - r * 0.02));
+    // rock growths along the shoulders
+    [[-0.85, 1.85, -0.25, 0.28], [-0.55, 2.0, -0.35, 0.2], [0.8, 1.9, -0.3, 0.3], [0.45, 2.05, -0.4, 0.18], [0.05, 2.05, -0.45, 0.22], [-1.05, 1.7, -0.05, 0.16]]
+      .forEach(([x, y, z, r]) => {
+        const rock = new THREE.Mesh(jitter(new THREE.IcosahedronGeometry(r, 1), r * 0.25), bossSkin);
+        rock.position.set(x, y, z);
+        rock.rotation.set(Math.random() * 3, Math.random() * 3, 0);
+        torso.add(rock);
+      });
+    // the stolen starlight, caged in its ribs and turned red
+    const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.17, 1), glowMat([3.2, 0.55, 0.35]));
+    core.position.set(0, 1.05, 0.62);
+    boss.core = core;
+    torso.add(core, halo([1.6, 0.3, 0.15], 1.4));
+    torso.children[torso.children.length - 1].position.copy(core.position);
+    // head: sunk low between the shoulders, thrust forward
+    const head = joint(0, 1.68, 0.5);
+    const mask = new THREE.Mesh(jitter(new THREE.SphereGeometry(0.4, 20, 16), 0.012), bossBone);
+    mask.scale.set(0.82, 1.1, 0.72);
+    mask.position.z = 0.05;
+    const brow = muscle(0.3, 0.07, 0.1, 0, 0.17, 0.3, bossBone);
+    const snout = muscle(0.14, 0.2, 0.12, 0, -0.07, 0.3, bossBone);
+    const nostril = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.2, 6), holeMat);
+    nostril.position.set(0, -0.11, 0.4);
+    nostril.rotation.x = Math.PI;
+    // hollow eyes: black sockets, a ring of bone, a cold white light inside
+    rig.eyes = [-1, 1].map((sx) => {
+      const socket = new THREE.Mesh(new THREE.CircleGeometry(0.095, 18), holeMat);
+      socket.position.set(sx * 0.14, 0.08, 0.335);
+      socket.rotation.set(-0.1, sx * 0.35, 0);
+      socket.scale.set(1.15, 0.8, 1);
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), bossEyeMat);
+      eye.position.set(sx * 0.14, 0.075, 0.33);
+      eye.scale.set(1.3, 0.8, 0.5);
+      head.add(socket, eye);
+      return eye;
+    });
+    // the jaw drops open to roar
+    const jaw = joint(0, -0.12, 0.05);
+    const jawBone = muscle(0.24, 0.13, 0.24, 0, -0.12, 0.17, bossBone);
+    const mouth = new THREE.Mesh(new THREE.CircleGeometry(0.15, 14), holeMat);
+    mouth.position.set(0, -0.06, 0.38);
+    mouth.scale.y = 0.4;
+    jaw.add(jawBone);
+    head.add(mouth);
+    rig.mouth = mouth;
+    // two horns sweep up and back; black spikes fan out from both sides of the mask
+    for (const sx of [-1, 1]) {
+      const h = horn(0.13, 1.1, 0.6, obsidian);
+      h.position.set(sx * 0.2, 0.3, 0.05);
+      h.rotation.z = -sx * 0.45;
+      head.add(h);
+      for (let i = 0; i < 4; i++) {
+        const sp = horn(0.07 + (i === 1 ? 0.02 : 0), 0.7 + (i === 1 ? 0.3 : Math.random() * 0.2), 0.25, obsidian);
+        sp.position.set(sx * 0.28, 0.2 - i * 0.14, -0.05);
+        sp.rotation.set(0.25, 0, -sx * (1.35 + i * 0.12));
+        head.add(sp);
+      }
+    }
+    head.add(mask, brow, snout, nostril, jaw);
+    head.scale.setScalar(1.35);   // the mask is the thing you remember: make it read from the ARPG camera
+    rig.jaw = jaw;
+    // arms: shoulder -> elbow -> fist; the forearms are the biggest thing on it
+    rig.arms = [-1, 1].map((side) => {
+      const fist = new THREE.Group();
+      fist.position.y = -1.3;
+      fist.add(muscle(0.36, 0.33, 0.38, 0, -0.18, 0.02));
+      for (let i = 0; i < 4; i++) fist.add(muscle(0.085, 0.08, 0.09, (i - 1.5) * 0.15, -0.36, 0.22));
+      const shackle = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.06, 6, 14), ironMat);
+      shackle.rotation.x = Math.PI / 2;
+      shackle.position.y = -1.05;
+      const links = [0, 1, 2].map((i) => {
+        const l = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.025, 5, 10), ironMat);
+        l.position.set(side * 0.3, -1.1 - i * 0.15, -0.1);
+        l.rotation.y = i % 2 ? Math.PI / 2 : 0;
+        return l;
+      });
+      const elbow = joint(0, -1.12, 0, muscle(0.42, 0.72, 0.42, 0, -0.62, 0.02), muscle(0.3, 0.45, 0.3, side * 0.12, -0.3, -0.08), shackle, ...links, fist);
+      const shoulder = joint(side * 1.2, 1.5, 0.05,
+        muscle(0.5, 0.48, 0.5, 0, 0, 0),             // deltoid
+        muscle(0.32, 0.62, 0.34, 0, -0.6, 0.06),     // biceps
+        muscle(0.28, 0.5, 0.3, side * 0.05, -0.6, -0.14),   // triceps
+        elbow);
+      torso.add(shoulder);
+      return { shoulder, elbow, fist, side };
+    });
+    torso.add(head);
+    hips.add(torso);
+    Object.assign(rig, { hips, torso, head });
+    hips.add(...rig.legs.map(l => l.thigh));
+    boss.body.add(hips);
+    boss.body.scale.setScalar(1.08);
     boss.body.traverse(o => { if (o.isMesh && o.material.isMeshStandardMaterial) o.castShadow = true; });
     boss.root.add(boss.body);
     boss.root.position.copy(bossHome);
@@ -1343,28 +1662,13 @@ function start() {
       }
     }
   });
-  // WoW-style camera: hold the right mouse button and drag to swing the camera around and tilt it
-  let orbiting = null;
-  renderer.domElement.addEventListener('pointerdown', (e) => {
-    if (e.button === 2) orbiting = { x: e.clientX, y: e.clientY };
-  });
   renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
   window.addEventListener('pointermove', (e) => {
-    if (orbiting) {
-      const dx = e.clientX - orbiting.x;
-      const dy = e.clientY - orbiting.y;
-      cam.yaw -= dx * 0.006;
-      cam.yawTarget = cam.yaw;
-      cam.orbitPitch = THREE.MathUtils.clamp(cam.orbitPitch + dy * 0.15, -25, 35);
-      orbiting = { x: e.clientX, y: e.clientY };
-      return;   // the cursor is steering the camera, not aiming
-    }
     pointer.x = e.clientX;
     pointer.y = e.clientY;
   });
   window.addEventListener('pointerup', (e) => {
-    if (e.button === 2) orbiting = null;
-    else mouseHeld = false;
+    if (e.button === 0) mouseHeld = false;
   });
   window.addEventListener('blur', () => { mouseHeld = false; for (const k in keys) keys[k] = false; });
   const cooldowns = { q: 0, w: 0, e: 0, r: 0 };
@@ -1377,29 +1681,22 @@ function start() {
     }
     if (dialog) return;
     if (SKILLS[k] && !e.repeat) buffered = { key: k, at: clock.elapsedTime };
-    if (k === 'z') cam.yawTarget -= Math.PI / 2;
-    if (k === 'c') cam.yawTarget += Math.PI / 2;
     if (k === 'h') document.getElementById('panel').style.display = document.getElementById('panel').style.display === 'none' ? '' : 'none';
-    if (k === '1') setLook('real');
-    if (k === '2') setLook('ink');
-    if (k === '3') setLook('hd2d');
-    if (k === '4') setLook('pixel');
-    if (k === '5') setLook('hybrid');
+    if (k === '1') setLook('hd2d');
+    if (k === '2') setLook('hybrid');
     keys[k] = true;
   });
   window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
+  // a little zoom only; the angle itself never changes
   window.addEventListener('wheel', (e) => {
-    cam.zoom = THREE.MathUtils.clamp(cam.zoom * (e.deltaY > 0 ? 1.1 : 0.9), 0.5, 1.8);
+    cam.zoom = THREE.MathUtils.clamp(cam.zoom * (e.deltaY > 0 ? 1.08 : 0.92), 0.8, 1.25);
   }, { passive: true });
 
   // ---------- post-processing ----------
   const W = () => Math.floor(window.innerWidth * pixelRatio);
   const H = () => Math.floor(window.innerHeight * pixelRatio);
 
-  // A: glow + film grade
-  const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(W(), H(), { type: THREE.HalfFloatType }));
-  composer.addPass(new RenderPass(scene, camera));
-  composer.addPass(new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.75, 0.6, 0.7));
+  // film grade: cool shadows, warm highlights, vignette, grain
   const grade = new ShaderPass({
     uniforms: { tDiffuse: { value: null }, time: { value: 0 } },
     vertexShader: `
@@ -1422,105 +1719,38 @@ function start() {
         gl_FragColor = vec4(c, 1.0);
       }`,
   });
-  composer.addPass(grade);
 
-  // B: ink & wash. Render the scene with depth, then redraw it on paper.
-  const inkTarget = new THREE.WebGLRenderTarget(W(), H(), { type: THREE.HalfFloatType });
-  inkTarget.depthTexture = new THREE.DepthTexture(W(), H());
-  const inkQuad = new FullScreenQuad(new THREE.ShaderMaterial({
-    uniforms: {
-      tColor: { value: inkTarget.texture }, tDepth: { value: inkTarget.depthTexture },
-      res: { value: new THREE.Vector2(W(), H()) }, near: { value: camera.near }, far: { value: camera.far }, time: { value: 0 },
-    },
-    vertexShader: `
-      varying vec2 vUv;
-      void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-    fragmentShader: `
-      uniform sampler2D tColor;
-      uniform sampler2D tDepth;
-      uniform vec2 res;
-      uniform float near;
-      uniform float far;
-      uniform float time;
-      varying vec2 vUv;
-      vec3 toSRGB(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
-      float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-      float noise(vec2 p) {
-        vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
-        return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
-      }
-      float depthAt(vec2 uv) {
-        float z = texture2D(tDepth, uv).x * 2.0 - 1.0;
-        return (2.0 * near * far) / (far + near - z * (far - near));
-      }
-      vec3 tone(vec2 uv) { return toSRGB(clamp(texture2D(tColor, uv).rgb * 2.6, 0.0, 1.0)); }
-      float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
-      void main() {
-        // wobble the lookup a little so lines feel hand-drawn, not machine-perfect
-        vec2 wob = (vec2(noise(gl_FragCoord.xy * 0.05), noise(gl_FragCoord.yx * 0.05 + 7.0)) - 0.5) * 2.0 / res;
-        vec2 uv = vUv + wob;
-        vec2 px = 1.3 / res;
-        float sky = step(0.99999, texture2D(tDepth, uv).x);
-        vec3 col = tone(uv);
-        float L = mix(luma(col), 0.92, sky);
-
-        // outlines: where depth jumps (silhouettes) plus strong light/dark changes (interior detail)
-        float d = depthAt(uv);
-        float gx = depthAt(uv + vec2(px.x, 0.0)) - depthAt(uv - vec2(px.x, 0.0));
-        float gy = depthAt(uv + vec2(0.0, px.y)) - depthAt(uv - vec2(0.0, px.y));
-        float depthEdge = smoothstep(0.03, 0.09, length(vec2(gx, gy)) / d);
-        float l00 = luma(tone(uv + vec2(-px.x, -px.y))), l10 = luma(tone(uv + vec2(0.0, -px.y))), l20 = luma(tone(uv + vec2(px.x, -px.y)));
-        float l01 = luma(tone(uv + vec2(-px.x, 0.0))), l21 = luma(tone(uv + vec2(px.x, 0.0)));
-        float l02 = luma(tone(uv + vec2(-px.x, px.y))), l12 = luma(tone(uv + vec2(0.0, px.y))), l22 = luma(tone(uv + vec2(px.x, px.y)));
-        float sx = (l20 + 2.0 * l21 + l22) - (l00 + 2.0 * l01 + l02);
-        float sy = (l02 + 2.0 * l12 + l22) - (l00 + 2.0 * l10 + l20);
-        float lumaEdge = smoothstep(0.4, 0.8, length(vec2(sx, sy)));
-        float ink = max(depthEdge, lumaEdge * 0.4) * (1.0 - sky);
-        ink *= 0.7 + 0.3 * noise(gl_FragCoord.xy * 0.3);
-
-        // cross-hatching gets denser as the tone gets darker
-        vec2 p = gl_FragCoord.xy;
-        float h1 = 1.0 - smoothstep(0.6, 1.4, mod(p.x + p.y, 7.0));
-        float h2 = 1.0 - smoothstep(0.6, 1.4, mod(p.x - p.y, 7.0));
-        float h3 = 1.0 - smoothstep(0.5, 1.2, mod(p.y, 4.0));
-        float hatch = h1 * smoothstep(0.55, 0.35, L) + h2 * smoothstep(0.33, 0.16, L) + h3 * smoothstep(0.15, 0.05, L);
-        hatch *= 0.6 + 0.4 * noise(p * 0.15);
-
-        // paper and a watercolor wash of the scene's own colors, softened into a few tones
-        float grain = noise(p * 0.9) * 0.05 + noise(p * 0.06) * 0.07;
-        vec3 paper = vec3(0.93, 0.9, 0.82) - grain;
-        float band = floor(L * 4.0 + 0.5) / 4.0;
-        vec3 chroma = col / max(luma(col), 0.06);
-        vec3 wash = mix(vec3(1.0), mix(vec3(band), clamp(chroma * band, 0.0, 1.2), 0.5), 0.5 * (1.0 - sky));
-        vec3 c = paper * wash;
-
-        // bright, saturated light (fire, lanterns, magic) stays as vivid spot color
-        // judge "glowing" on the unboosted image, where fire is orange instead of blown out to white
-        vec3 raw = toSRGB(clamp(texture2D(tColor, uv).rgb, 0.0, 1.0));
-        float sat = max(raw.r, max(raw.g, raw.b)) - min(raw.r, min(raw.g, raw.b));
-        float spot = smoothstep(0.25, 0.55, sat) * smoothstep(0.35, 0.75, max(raw.r, max(raw.g, raw.b))) * (1.0 - sky);
-        col = mix(col, raw * 1.6, spot);
-        vec3 inkColor = vec3(0.07, 0.075, 0.1);
-        c = mix(c, inkColor, clamp(ink + hatch * 0.5, 0.0, 1.0) * (1.0 - spot));
-        c = mix(c, col * 1.05, spot);
-        c *= mix(0.78, 1.0, smoothstep(0.95, 0.4, length(vUv - 0.5)));   // aged edges
-        gl_FragColor = vec4(c, 1.0);
-      }`,
-  }));
-  const INK_FOG = new THREE.Color(0x8d8a80);
+  // the scene is rendered into this target (with depth) so the depth-of-field pass can blur by distance
+  const sceneTarget = new THREE.WebGLRenderTarget(W(), H(), { type: THREE.HalfFloatType });
+  sceneTarget.depthTexture = new THREE.DepthTexture(W(), H());
 
   // C: HD-2D. The hero is rendered live into a tiny pixel image and stood in the world as a flat sprite
   // (the same pipeline your own drawn frames would use), with tilt-shift depth of field and strong glow.
-  const SPRITE_W = 40;
-  const SPRITE_H = 60;
-  const spriteTarget = new THREE.WebGLRenderTarget(SPRITE_W, SPRITE_H, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
-  const spriteCam = new THREE.OrthographicCamera(-0.75, 0.75, 2.05, -0.2, 0.1, 20);
+  // The sprite camera looks at the hero from exactly the main camera's angle, so from the high PoE view you see
+  // him from above, like a hand-drawn ARPG sprite. The frame is wide enough for an overhead sword swing.
+  const SPRITE_BOX = { left: -1.3, right: 1.3, top: 1.65, bottom: -1.15, at: 0.9 };   // meters around a point 0.9 m up
+  const SPRITE_PX_PER_M = 27;
+  const spriteTarget = new THREE.WebGLRenderTarget(Math.round(2.6 * SPRITE_PX_PER_M), Math.round(2.8 * SPRITE_PX_PER_M),
+    { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+  const spriteCam = new THREE.OrthographicCamera(SPRITE_BOX.left, SPRITE_BOX.right, SPRITE_BOX.top, SPRITE_BOX.bottom, 0.1, 30);
   spriteCam.layers.set(1);
   const heroSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: spriteTarget.texture, alphaTest: 0.5, fog: true, toneMapped: false }));
-  heroSprite.center.set(0.5, 0.2 / 2.25);
-  heroSprite.scale.set(1.5, 2.25, 1);
+  heroSprite.center.set(0.5, -SPRITE_BOX.bottom / (SPRITE_BOX.top - SPRITE_BOX.bottom));
+  heroSprite.scale.set(SPRITE_BOX.right - SPRITE_BOX.left, SPRITE_BOX.top - SPRITE_BOX.bottom, 1);
+  heroSprite.renderOrder = 2;
   heroSprite.visible = false;
   scene.add(heroSprite);
+  // the same sprite as a flat silhouette, drawn only where something hides him
+  const ghostMat = new THREE.SpriteMaterial({ map: spriteTarget.texture, alphaTest: 0.5, depthFunc: THREE.GreaterDepth, depthWrite: false, fog: false });
+  ghostMat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <output_fragment>', 'gl_FragColor = vec4(0.25, 0.56, 0.68, 1.0);');
+  };
+  const heroGhostSprite = new THREE.Sprite(ghostMat);
+  heroGhostSprite.center.copy(heroSprite.center);
+  heroGhostSprite.scale.copy(heroSprite.scale);
+  heroGhostSprite.renderOrder = 1;
+  heroGhostSprite.visible = false;
+  scene.add(heroGhostSprite);
   const blob = new THREE.Mesh(new THREE.CircleGeometry(0.45, 24), new THREE.MeshBasicMaterial({
     map: new THREE.CanvasTexture(radialCanvas(64, [[0, 'rgba(0,0,0,0.7)'], [1, 'rgba(0,0,0,0)']])), transparent: true, depthWrite: false,
   }));
@@ -1528,11 +1758,12 @@ function start() {
   blob.visible = false;
   scene.add(blob);
   function renderHeroSprite() {
-    // look at the hero from the main camera's side, so turning and walking read correctly on the sprite
+    // look at the hero along the main camera's own view direction, so the sprite matches the world's angle
     const h = hero.holder.position;
-    const dir = new THREE.Vector3().subVectors(camera.position, h).setY(0).normalize();
-    spriteCam.position.set(h.x + dir.x * 6, 1.2, h.z + dir.z * 6);
-    spriteCam.lookAt(h.x, 0.95, h.z);
+    const at = new THREE.Vector3(h.x, SPRITE_BOX.at, h.z);
+    const dir = new THREE.Vector3().subVectors(camera.position, at).normalize();
+    spriteCam.position.copy(at).addScaledVector(dir, 12);
+    spriteCam.lookAt(at);
     const bg = scene.background;
     const fog = scene.fog;
     scene.background = null;
@@ -1544,17 +1775,18 @@ function start() {
     renderer.render(scene, spriteCam);
     renderer.setRenderTarget(null);
     renderer.setClearColor(0x000000, 1);
-    occ.occRadius.value = 0.14;
+    occ.occRadius.value = OCC_RADIUS;
     scene.background = bg;
     scene.fog = fog;
-    heroSprite.position.set(h.x, hero.body.position.y, h.z);
+    heroSprite.position.copy(at);
+    heroGhostSprite.position.copy(at);
     blob.position.set(h.x, 0.03, h.z);
   }
   const hdTarget = new THREE.WebGLRenderTarget(W(), H(), { type: THREE.HalfFloatType });
   const hdBloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 1.1, 0.75, 0.55);
   const dofQuad = new FullScreenQuad(new THREE.ShaderMaterial({
     uniforms: {
-      tColor: { value: inkTarget.texture }, tDepth: { value: inkTarget.depthTexture },
+      tColor: { value: sceneTarget.texture }, tDepth: { value: sceneTarget.depthTexture },
       res: { value: new THREE.Vector2(W(), H()) }, near: { value: camera.near }, far: { value: camera.far }, focus: { value: 10 }, strength: { value: 1 },
     },
     vertexShader: `
@@ -1591,73 +1823,21 @@ function start() {
   }));
   const gradeQuad = new FullScreenQuad(grade.material);
 
-  // D: pixel-art 3D. The whole scene is rendered at a third of the resolution, its colors snapped to
-  // a small palette with ordered dithering, edges outlined, then blown up with hard pixels.
-  const PIXEL = 3;
-  const pixTarget = new THREE.WebGLRenderTarget(Math.floor(window.innerWidth / PIXEL), Math.floor(window.innerHeight / PIXEL),
-    { type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
-  pixTarget.depthTexture = new THREE.DepthTexture(pixTarget.width, pixTarget.height);
-  const pixQuad = new FullScreenQuad(new THREE.ShaderMaterial({
-    uniforms: {
-      tColor: { value: pixTarget.texture }, tDepth: { value: pixTarget.depthTexture },
-      res: { value: new THREE.Vector2(pixTarget.width, pixTarget.height) }, near: { value: camera.near }, far: { value: camera.far },
-    },
-    vertexShader: `
-      varying vec2 vUv;
-      void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-    fragmentShader: `
-      uniform sampler2D tColor;
-      uniform sampler2D tDepth;
-      uniform vec2 res;
-      uniform float near;
-      uniform float far;
-      varying vec2 vUv;
-      vec3 toSRGB(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
-      float depthAt(vec2 uv) {
-        float z = texture2D(tDepth, uv).x * 2.0 - 1.0;
-        return (2.0 * near * far) / (far + near - z * (far - near));
-      }
-      void main() {
-        vec2 cell = (floor(vUv * res) + 0.5) / res;   // sample once per big pixel
-        vec3 c = toSRGB(clamp(texture2D(tColor, cell).rgb * 1.25, 0.0, 1.0));
-        // a darker outline where an object sits in front of what is behind it
-        float d = depthAt(cell);
-        float n = min(min(depthAt(cell + vec2(1.0, 0.0) / res), depthAt(cell - vec2(1.0, 0.0) / res)),
-                      min(depthAt(cell + vec2(0.0, 1.0) / res), depthAt(cell - vec2(0.0, 1.0) / res)));
-        float edge = step(0.06, (d - n) / d);
-        // 4x4 ordered dithering, then snap each channel to a few levels
-        ivec2 p = ivec2(mod(floor(vUv * res), 4.0));
-        int idx = p.x + p.y * 4;
-        float bayer = 0.0;
-        if (idx == 0) bayer = 0.0; else if (idx == 1) bayer = 8.0; else if (idx == 2) bayer = 2.0; else if (idx == 3) bayer = 10.0;
-        else if (idx == 4) bayer = 12.0; else if (idx == 5) bayer = 4.0; else if (idx == 6) bayer = 14.0; else if (idx == 7) bayer = 6.0;
-        else if (idx == 8) bayer = 3.0; else if (idx == 9) bayer = 11.0; else if (idx == 10) bayer = 1.0; else if (idx == 11) bayer = 9.0;
-        else if (idx == 12) bayer = 15.0; else if (idx == 13) bayer = 7.0; else if (idx == 14) bayer = 13.0; else bayer = 5.0;
-        float levels = 7.0;
-        c = floor(c * levels + bayer / 16.0) / levels;
-        c *= vec3(0.92, 0.96, 1.08);                       // cool night tint
-        c = mix(c, c * 0.45, edge);
-        c *= mix(0.6, 1.0, smoothstep(0.95, 0.35, length(vUv - 0.5)));
-        gl_FragColor = vec4(c, 1.0);
-      }`,
-  }));
-
   // ---------- panel buttons ----------
-  const settings = { look: 'real', quality: 'high' };
+  const settings = { look: 'hd2d', quality: 'high' };
   function setLook(look) {
     settings.look = look;
-    const ink = look === 'ink';
     const hd2d = look === 'hd2d';
-    // in ink, distance fades to paper instead of night (like atmospheric perspective in a drawing)
-    scene.fog.color.copy(ink ? INK_FOG : NIGHT_FOG);
-    scene.background.copy(ink ? INK_FOG : NIGHT_FOG);
-    for (const m of mists) m.mesh.visible = !ink;
-    for (const b of beams) b.visible = !ink;
-    // in HD-2D the 3D hero is hidden from the main camera and shown as the pixel sprite instead
-    if (hd2d) camera.layers.disable(1); else camera.layers.enable(1);
-    heroSprite.visible = blob.visible = hd2d;
-    if (hd2d) setPreset('low');
-    if (look === 'hybrid' && !cam.auto) setPreset('auto');
+    // in HD-2D the 3D hero (layer 1) and his x-ray silhouette (layer 2) are hidden from the main camera
+    // and shown as the pixel sprite instead
+    if (hd2d) {
+      camera.layers.disable(1);
+      camera.layers.disable(2);
+    } else {
+      camera.layers.enable(1);
+      camera.layers.enable(2);
+    }
+    heroSprite.visible = heroGhostSprite.visible = blob.visible = hd2d;
     document.querySelectorAll('[data-look]').forEach(b => b.classList.toggle('on', b.dataset.look === look));
   }
   function setPreset(name) {
@@ -1690,8 +1870,8 @@ function start() {
   document.querySelectorAll('[data-preset]').forEach(b => b.addEventListener('click', () => setPreset(b.dataset.preset)));
   document.querySelectorAll('[data-quality]').forEach(b => b.addEventListener('click', () => setQuality(b.dataset.quality)));
   document.getElementById('panel').addEventListener('pointerdown', e => e.stopPropagation());
-  setPreset('auto');
-  setLook(['real', 'ink', 'hd2d', 'pixel'].includes(params.get('look')) ? params.get('look') : 'hybrid');
+  setPreset(PRESETS[params.get('cam')] ? params.get('cam') : 'arpg');
+  setLook(params.get('look') === 'hybrid' ? 'hybrid' : 'hd2d');
   document.querySelectorAll('[data-quality]').forEach(b => b.classList.toggle('on', QUALITY[b.dataset.quality] === quality));
 
   // ---------- combat ----------
@@ -1798,33 +1978,8 @@ function start() {
     const dirX = Math.sin(angle);
     const dirZ = Math.cos(angle);
     if (key === 'q') {
-      hero.swing = 1;
-      arcFx(p.x + dirX * 0.3, p.z + dirZ * 0.3, angle);
-      let hits = 0;
-      for (const e of enemies) {
-        if (!alive(e)) continue;
-        const ex = e.root.position.x - p.x;
-        const ez = e.root.position.z - p.z;
-        const d = Math.hypot(ex, ez);
-        if (d < skill.range + e.hitR && (ex * dirX + ez * dirZ) / (d || 1) > -0.1) {
-          damageEnemy(e, skill.damage + Math.round(Math.random() * 4));
-          hits++;
-        }
-      }
-      // slashing an orb out of the air destroys it (skill expression!)
-      for (let i = orbs.length - 1; i >= 0; i--) {
-        const o = orbs[i].mesh.position;
-        if (Math.hypot(o.x - p.x, o.z - p.z) < skill.range) {
-          burst(o.x, o.y, o.z, 16, orbs[i].color, { speed: 3, life: 0.35, size: 0.16 });
-          scene.remove(orbs[i].mesh);
-          orbs.splice(i, 1);
-          hits++;
-        }
-      }
-      if (hits) {
-        hitStopUntil = performance.now() + 50;
-        cam.shake = Math.max(cam.shake, 0.1);
-      }
+      // the blow lands at the end of the windup (see updateSlash), not on the key press
+      hero.slash = { start: now, dirX, dirZ, hit: false };
     } else if (key === 'w') {
       const mesh = new THREE.Mesh(boltGeo, boltMat);
       mesh.position.set(p.x + dirX * 0.6, 1.2, p.z + dirZ * 0.6);
@@ -1850,6 +2005,157 @@ function start() {
       }
     }
     return true;
+  }
+
+  // the slash connects: everything in a wide arc in front takes the hit, and orbs in the arc are cut out of the air
+  function slashHit(s) {
+    const skill = SKILLS.q;
+    const p = hero.holder.position;
+    let hits = 0;
+    for (const e of enemies) {
+      if (!alive(e)) continue;
+      const ex = e.root.position.x - p.x;
+      const ez = e.root.position.z - p.z;
+      const d = Math.hypot(ex, ez);
+      if (d < skill.range + e.hitR && (ex * s.dirX + ez * s.dirZ) / (d || 1) > -0.1) {
+        damageEnemy(e, skill.damage + Math.round(Math.random() * 6));
+        const hx = p.x + ex / (d || 1) * Math.min(d, 1.4);
+        const hz = p.z + ez / (d || 1) * Math.min(d, 1.4);
+        burst(hx, 1.1, hz, 8, [1.6, 1.4, 1.0], { speed: 4, life: 0.25, size: 0.09, gravity: -8 });
+        hits++;
+      }
+    }
+    for (let i = orbs.length - 1; i >= 0; i--) {
+      const o = orbs[i].mesh.position;
+      if (Math.hypot(o.x - p.x, o.z - p.z) < skill.range) {
+        burst(o.x, o.y, o.z, 16, orbs[i].color, { speed: 3, life: 0.35, size: 0.16 });
+        scene.remove(orbs[i].mesh);
+        orbs.splice(i, 1);
+        hits++;
+      }
+    }
+    if (hits) {
+      hitStopUntil = performance.now() + 65;
+      cam.shake = Math.max(cam.shake, 0.12);
+    }
+  }
+
+  // a soft ribbon that follows the blade during the strike, then fades: shows the path of the swing, not a flash
+  const TRAIL_N = 14;
+  const trailGeo = new THREE.BufferGeometry();
+  trailGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(TRAIL_N * 2 * 3), 3).setUsage(THREE.DynamicDrawUsage));
+  trailGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(TRAIL_N * 2 * 3), 3).setUsage(THREE.DynamicDrawUsage));
+  const trailIndex = [];
+  for (let i = 0; i < TRAIL_N - 1; i++) {
+    const a = i * 2;
+    trailIndex.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+  }
+  trailGeo.setIndex(trailIndex);
+  const trailMesh = new THREE.Mesh(trailGeo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending,
+    depthWrite: false, side: THREE.DoubleSide, toneMapped: false }));
+  trailMesh.frustumCulled = false;
+  scene.add(trailMesh);
+  const trail = [];   // { base, tip, at }
+  const tipV = new THREE.Vector3();
+  const baseV = new THREE.Vector3();
+  function updateTrail(now, recording) {
+    if (recording) {
+      hero.blade.localToWorld(baseV.set(0, -0.3, 0));
+      hero.blade.localToWorld(tipV.set(0, 0.6, 0));
+      trail.push({ base: baseV.clone(), tip: tipV.clone(), at: now });
+      if (trail.length > TRAIL_N) trail.shift();
+    }
+    while (trail.length && now - trail[0].at > 0.16) trail.shift();
+    const pos = trailGeo.attributes.position;
+    const col = trailGeo.attributes.color;
+    for (let i = 0; i < TRAIL_N; i++) {
+      const t = trail[Math.max(0, trail.length - TRAIL_N + i)] || trail[trail.length - 1];
+      const fade = t ? Math.max(0, 1 - (now - t.at) / 0.16) * (i / TRAIL_N) : 0;
+      const b = t ? t.base : baseV;
+      const tip = t ? t.tip : baseV;
+      pos.setXYZ(i * 2, b.x, b.y, b.z);
+      pos.setXYZ(i * 2 + 1, tip.x, tip.y, tip.z);
+      col.setXYZ(i * 2, 0, 0, 0);   // fades out toward the hilt
+      col.setXYZ(i * 2 + 1, 0.55 * fade, 0.62 * fade, 0.75 * fade);
+    }
+    pos.needsUpdate = true;
+    col.needsUpdate = true;
+    trailMesh.visible = trail.length > 1;
+  }
+
+  // ---------- hero animation ----------
+  const ease = t => 1 - Math.pow(1 - THREE.MathUtils.clamp(t, 0, 1), 3);
+  function animateHero(dt, now, moving) {
+    const rig = hero.rig;
+    const lerp = THREE.MathUtils.lerp;
+    const k = Math.min(1, dt * 14);
+    // walk cycle: legs swing, knees fold on the way forward, arms counter-swing, shoulders twist
+    const stride = gameTime * 9.5;
+    const swing = moving ? Math.sin(stride) : 0;
+    rig.legs.forEach((l, i) => {
+      const s = i === 0 ? swing : -swing;
+      l.thigh.rotation.x = lerp(l.thigh.rotation.x, -s * 0.6, k);
+      const fold = moving ? Math.max(0, Math.sin(stride + (i === 0 ? 1.3 : 1.3 + Math.PI))) * 1.0 : 0.05;
+      l.knee.rotation.x = lerp(l.knee.rotation.x, fold, k);
+    });
+    hero.body.position.y = moving ? -0.03 + Math.abs(Math.cos(stride)) * 0.05 : Math.sin(gameTime * 2) * 0.008;
+    let torsoX = moving ? 0.12 : Math.sin(gameTime * 2) * 0.01;
+    let torsoY = swing * 0.1;
+    const rest = {
+      lx: swing * 0.5, lz: -0.12, le: -0.25 - (moving ? 0.2 : 0),
+      rx: -0.2 - swing * 0.3, rz: 0.12, re: -0.55, sx: 2.35, sz: 0,   // blade held low, angled forward
+    };
+    let pose = rest;
+    const s = hero.slash;
+    if (s) {
+      // windup: twist away and raise the blade high on the right; strike: whip it across the body;
+      // follow-through: the blade ends low on the left, then he settles back to guard
+      const t = now - s.start;
+      const W1 = SKILLS.q.windup;
+      const W2 = W1 + 0.11;
+      const windup = { lx: -0.5, lz: -0.4, le: -0.6, rx: -1.9, rz: 1.25, re: -1.4, sx: 1.2, sz: 0.4, ty: 0.85, tx: -0.08 };
+      const strike = { lx: 0.4, lz: -0.3, le: -0.3, rx: -1.25, rz: -0.75, re: -0.1, sx: 1.6, sz: -0.2, ty: -0.95, tx: 0.28 };
+      const mix = (a, b, f) => Object.fromEntries(Object.keys(a).map(key => [key, lerp(a[key], b[key], f)]));
+      const restT = { ...rest, ty: torsoY, tx: torsoX };
+      if (t < W1) pose = mix(restT, windup, ease(t / W1));
+      else if (t < W2) pose = mix(windup, strike, ease((t - W1) / (W2 - W1)));
+      else pose = mix(strike, restT, ease((t - W2) / (SKILLS.q.lock - W2 + 0.12)));
+      torsoY = pose.ty;
+      torsoX = pose.tx;
+      if (!s.hit && t >= W1) {
+        s.hit = true;
+        slashHit(s);
+      }
+      // a half step into the blow
+      if (t >= W1 && t < W2) {
+        const hp = hero.holder.position;
+        hp.x += s.dirX * 3.5 * dt;
+        hp.z += s.dirZ * 3.5 * dt;
+      }
+      updateTrail(now, t >= W1 - 0.03 && t < W2 + 0.04);
+      if (t > SKILLS.q.lock + 0.12) hero.slash = null;
+    } else {
+      updateTrail(now, false);
+    }
+    const kk = s ? 1 : k;   // the swing is keyed exactly; idle poses blend
+    const [la, ra] = rig.arms;
+    la.shoulder.rotation.x = lerp(la.shoulder.rotation.x, pose.lx, kk);
+    la.shoulder.rotation.z = lerp(la.shoulder.rotation.z, pose.lz, kk);
+    la.elbow.rotation.x = lerp(la.elbow.rotation.x, pose.le, kk);
+    ra.shoulder.rotation.x = lerp(ra.shoulder.rotation.x, pose.rx, kk);
+    ra.shoulder.rotation.z = lerp(ra.shoulder.rotation.z, pose.rz, kk);
+    ra.elbow.rotation.x = lerp(ra.elbow.rotation.x, pose.re, kk);
+    hero.sword.rotation.x = lerp(hero.sword.rotation.x, pose.sx, kk);
+    hero.sword.rotation.z = lerp(hero.sword.rotation.z, pose.sz, kk);
+    rig.torso.rotation.y = lerp(rig.torso.rotation.y, torsoY, kk);
+    rig.torso.rotation.x = lerp(rig.torso.rotation.x, torsoX, kk);
+    rig.hips.rotation.y = rig.torso.rotation.y * 0.35;
+    rig.head.rotation.y = -rig.torso.rotation.y * 0.5;   // eyes stay on the target while the body twists
+    hero.tabard.rotation.x = moving ? -0.25 : 0;
+    // dodge: tuck low; death: fall
+    const dodging = hero.dodge && hero.dodge.until > now;
+    hero.body.rotation.x = lerp(hero.body.rotation.x, hero.dead ? -1.4 : (dodging ? 0.45 : 0), Math.min(1, dt * 10));
+    updateCape(dt, dodging ? 3 : (moving ? 1.5 : 0));
   }
 
   // ---------- movement helpers ----------
@@ -2009,7 +2315,46 @@ function start() {
   }
 
   // ---------- the boss ----------
-  const pose = { rArm: -0.6, lArm: -0.2, armsOut: 0, crouch: 0, lean: 0, kneel: 1 };
+  // rArm / lArm: 0 = hanging, negative = raised forward (about -3 = overhead); jaw: 1 = wide open
+  const pose = { rArm: 0, lArm: 0, armsOut: 0, crouch: 0, lean: 0, kneel: 1, jaw: 0 };
+  // turn the pose numbers into joint angles. The legs are solved so the feet stay planted: the hips sit
+  // exactly as high as the bent legs reach.
+  const THIGH = 1.0;
+  const SHIN = 0.95;
+  const SPLAY = 0.28;
+  function poseBoss(now, walking) {
+    const r = boss.rig;
+    const stride = now * 4.2;
+    const lean = 0.5 + 0.35 * pose.kneel + 0.3 * pose.crouch + pose.lean;
+    let hipY = 0;
+    for (const l of r.legs) {
+      const s = walking ? Math.sin(stride) * l.side : 0;
+      const a = 0.35 + 0.55 * pose.crouch + 0.85 * pose.kneel - s * 0.4;           // thigh swings forward
+      const b = 0.6 + 1.05 * pose.crouch + 1.5 * pose.kneel + Math.max(0, s) * 0.6; // knee folds
+      l.thigh.rotation.set(-a, 0, l.side * SPLAY);
+      l.knee.rotation.x = b;
+      l.foot.rotation.x = a - b;   // sole stays flat on the ground
+      hipY += (THIGH * Math.cos(a) + SHIN * Math.cos(b - a)) * Math.cos(SPLAY) + 0.18;
+    }
+    r.hips.position.y = hipY / 2 + (walking ? Math.abs(Math.cos(stride)) * 0.06 : 0);
+    r.hips.rotation.y = walking ? Math.sin(stride) * 0.08 : 0;
+    r.torso.rotation.set(lean, walking ? -Math.sin(stride) * 0.1 : 0, walking ? Math.sin(stride) * 0.04 : 0);
+    r.torso.scale.setScalar(1 + Math.sin(now * 1.4) * 0.012 + boss.pulse * 0.025);   // heavy breathing
+    // arms hang straight down from the leaning torso, then add the pose
+    for (const arm of r.arms) {
+      const raise = arm.side > 0 ? pose.rArm : pose.lArm;
+      const swing = walking ? Math.sin(stride) * 0.3 * -arm.side : 0;
+      arm.shoulder.rotation.set(-lean + raise + swing, 0, arm.side * (0.18 + pose.armsOut * 1.0));
+      arm.elbow.rotation.x = -0.3 - 0.5 * THREE.MathUtils.clamp(-raise / 3, 0, 1) - pose.kneel * 0.3;
+    }
+    // the head keeps looking ahead (or up when it roars), the jaw drops
+    r.head.rotation.x = -lean * 0.75 - pose.jaw * 0.35;
+    r.jaw.rotation.x = pose.jaw * 0.55;
+    r.mouth.scale.y = 0.15 + pose.jaw * 0.8;
+    r.cloths[0].rotation.x = walking ? -Math.abs(Math.sin(stride)) * 0.35 : -0.05;
+    r.cloths[1].rotation.x = walking ? Math.abs(Math.sin(stride)) * 0.25 : 0.05;
+  }
+  const BOSS_INTRO = 3.6;
   function wakeBoss() {
     if (boss.state === 'idle') {
       // already awake once: straight back into the fight
@@ -2021,6 +2366,20 @@ function start() {
     boss.state = 'wake';
     boss.stateAt = clock.elapsedTime;
     boss.roared = false;
+    // cutscene: the camera drops behind the hero to a low angle looking up at the Warden
+    const hp = hero.holder.position;
+    const g = boss.root.position;
+    // (from a little to the side, so the hero stands small in one corner of the frame and the Warden fills it)
+    playCinematic(() => tmpFocus.set(g.x, 2.6, g.z), Math.atan2(hp.x - g.x, hp.z - g.z) + 0.55, -4, 11, BOSS_INTRO);
+  }
+  const tmpFocus = new THREE.Vector3();
+  const barsEl = document.getElementById('bars');
+  function letterbox(on) {
+    barsEl.classList.toggle('on', on);
+  }
+  function playCinematic(focus, yaw, pitch, dist, seconds) {
+    cine = { focus, yaw, pitch, dist, start: clock.elapsedTime, seconds };
+    letterbox(true);
   }
   function resetBoss() {
     boss.state = 'reset';
@@ -2100,25 +2459,39 @@ function start() {
     const heroInArena = Math.hypot(hp.x - ARENA.x, hp.z - ARENA.z) < ARENA.r + 1;
     boss.pulse = Math.max(0, boss.pulse - dt * 6);
     let walking = false;
-    let target = { rArm: -0.9, lArm: -0.35, armsOut: 0, crouch: 0, lean: 0, kneel: 0 };
+    let target = { rArm: -0.35, lArm: -0.25, armsOut: 0, crouch: 0, lean: 0, kneel: 0, jaw: 0 };
 
     if (boss.state === 'sleep') {
-      target = { rArm: -0.2, lArm: -0.1, armsOut: 0, crouch: 0, lean: 0, kneel: 1 };
+      // crouched like a gargoyle over the star, knuckles on the stone
+      target = { rArm: 0.1, lArm: 0.1, armsOut: 0.1, crouch: 0, lean: 0, kneel: 1 };
       if (!hero.dead && quest.stage >= 3 && d < BOSS.wake) wakeBoss();
     } else if (boss.state === 'wake') {
-      const t = (now - boss.stateAt) / 2.6;
-      target = { rArm: -0.9, lArm: -0.35, armsOut: t > 0.5 ? 0.9 : 0, crouch: 0, lean: t > 0.5 ? -0.25 : 0, kneel: Math.max(0, 1 - t * 2) };
+      // the intro cutscene: it rises slowly, straightens, throws its arms wide and roars
+      const t = (now - boss.stateAt) / BOSS_INTRO;
+      const roaring = t > 0.5 && t < 0.92;
+      target = { rArm: roaring ? -1.2 : -0.35, lArm: roaring ? -1.2 : -0.25, armsOut: roaring ? 1 : 0, crouch: 0,
+        lean: roaring ? -0.45 : 0, kneel: Math.max(0, 1 - t * 2.2), jaw: roaring ? 1 : 0 };
       turnTowards(boss.root, Math.atan2(dx, dz), dt, 2);
-      if (t > 0.5 && !boss.roared) {
+      hero.target = null;
+      hero.lockUntil = now + 0.1;   // the player watches; control returns when it is over
+      if (roaring && !boss.roared) {
         boss.roared = true;
-        cam.shake = Math.max(cam.shake, 0.6);
-        burst(g.x, 3.4, g.z, 40, BLOOD_HEX, { speed: 4, life: 0.8, size: 0.3, gravity: 0 });
+        cam.shake = Math.max(cam.shake, 0.7);
+        burst(g.x, 3.4, g.z, 50, BLOOD_HEX, { speed: 5, life: 0.9, size: 0.3, gravity: 0 });
+        flashLight(g.x, 3, g.z, 0xff4020, 6, 0.8);
         showTitle('THE HOLLOW WARDEN', 'Keeper of the Fallen Star');
-        bossBar.style.display = 'block';
+      }
+      if (roaring && Math.random() < 0.6) {
+        // breath and sparks pour out of its mouth
+        const f = boss.rig.head.localToWorld(new THREE.Vector3(0, -0.1, 0.5));
+        emit({ x: f.x, y: f.y, z: f.z, vx: Math.sin(boss.root.rotation.y) * 4 + (Math.random() - 0.5), vy: Math.random(),
+          vz: Math.cos(boss.root.rotation.y) * 4 + (Math.random() - 0.5), life: 0.6, size: 0.25, color: EMBER, drag: 2 });
       }
       if (t >= 1) {
         boss.state = 'fight';
         boss.nextAttack = now + 0.6;
+        bossBar.style.display = 'block';
+        letterbox(false);
       }
     } else if (boss.state === 'fight') {
       lastCombat = now;
@@ -2132,8 +2505,10 @@ function start() {
           a.tele.group.position.set(g.x, 0.06, g.z);
           a.tele.aim(boss.root.rotation.y);
           a.tele.set(t);
-          target.rArm = THREE.MathUtils.lerp(-0.9, -3.1, Math.min(1, t * 1.4));
-          target.lean = -0.12 * t;
+          // the right fist climbs high over its head, the body twists back, then it hammers down
+          target.rArm = THREE.MathUtils.lerp(-0.35, -3.0, Math.min(1, t * 1.4));
+          target.lean = -0.2 * t;
+          target.jaw = t * 0.5;
         } else if (a.kind === 'slam') {
           a.tele.set(t);
           target.rArm = -2.6;
@@ -2154,7 +2529,9 @@ function start() {
             vx: (Math.random() - 0.5) * 2, vy: (Math.random() - 0.5) * 2, vz: (Math.random() - 0.5) * 2, life: 0.3, size: 0.25, color: BLOOD_HEX, drag: 3 });
         } else if (a.kind === 'roar') {
           target.armsOut = 1;
-          target.lean = -0.3;
+          target.rArm = target.lArm = -1.2;
+          target.lean = -0.45;
+          target.jaw = 1;
           if (t > 0.3 && !a.done) {
             a.done = true;
             bossStrike(a, hp);
@@ -2209,7 +2586,7 @@ function start() {
       if (!hero.dead && d < BOSS.wake) wakeBoss();
     } else if (boss.state === 'dying') {
       const t = (now - boss.stateAt) / 3;
-      target = { rArm: 0.2, lArm: 0.2, armsOut: 0, crouch: 0, lean: 0.3, kneel: Math.min(1, t * 2) };
+      target = { rArm: 0.2, lArm: 0.2, armsOut: 0, crouch: 0, lean: 0.3, kneel: Math.min(1, t * 2), jaw: 0.6 };
       g.y = 0;
       if (Math.random() < 0.8) {
         emit({ x: g.x + (Math.random() - 0.5) * 2, y: 1 + Math.random() * 3, z: g.z + (Math.random() - 0.5) * 2,
@@ -2234,21 +2611,16 @@ function start() {
 
     // blend toward the pose, so every move reads as weight, not snapping
     const k = Math.min(1, dt * (boss.attack ? 10 : 4));
-    for (const key in target) pose[key] = THREE.MathUtils.lerp(pose[key], target[key], k);
-    const stride = walking ? now * 4.5 : 0;
-    boss.body.position.y = -0.95 * pose.kneel - 0.45 * pose.crouch + (walking ? Math.abs(Math.sin(stride)) * 0.08 : Math.sin(now * 1.3) * 0.03);
-    boss.body.rotation.x = 0.35 * pose.kneel + 0.25 * pose.crouch + pose.lean;
-    boss.body.rotation.z = walking ? Math.sin(stride) * 0.05 : 0;
-    boss.arms[1].rotation.x = pose.rArm + (walking ? Math.sin(stride) * 0.2 : 0);
-    boss.arms[0].rotation.x = pose.lArm - (walking ? Math.sin(stride) * 0.2 : 0);
-    boss.arms[0].rotation.z = -pose.armsOut;
-    boss.arms[1].rotation.z = pose.armsOut;
-    boss.body.scale.setScalar(1 + boss.pulse * 0.03);
+    for (const key in pose) pose[key] = THREE.MathUtils.lerp(pose[key], target[key] ?? 0, k);
+    poseBoss(now, walking);
 
-    // the stolen starlight in its chest pulses brighter as it fights
+    // the stolen starlight in its chest pulses brighter as it fights; in phase 2 the cracks and eyes burn red
     const awake = boss.state !== 'sleep' && boss.state !== 'dead';
+    const heat = boss.state === 'dead' ? 0 : (boss.phase === 2 ? 1.0 : (awake ? 0.4 : 0.2));
+    bossSkin.emissiveIntensity = heat * (0.85 + Math.sin(now * (boss.phase === 2 ? 7 : 2)) * 0.15) + boss.pulse * 0.8;
+    bossEyeMat.color.setRGB(...(boss.phase === 2 ? [3.6, 0.6, 0.3] : (boss.state === 'dead' ? [0.05, 0.05, 0.05] : [2.4, 2.4, 2.2])));
     bossLight.position.set(g.x + Math.sin(boss.root.rotation.y) * 1.2, 2.5, g.z + Math.cos(boss.root.rotation.y) * 1.2);
-    bossLight.intensity = boss.state === 'dead' ? 0 : (awake ? 2.4 : 0.6) * (0.85 + Math.sin(now * 5) * 0.15);
+    bossLight.intensity = boss.state === 'dead' ? 0 : (awake ? 1.3 : 0.4) * (0.85 + Math.sin(now * 5) * 0.15);
     if (boss.state !== 'dead' && Math.random() < (awake ? 0.7 : 0.25)) {
       emit({ x: g.x + (Math.random() - 0.5) * 2.4, y: 0.3 + Math.random() * 3, z: g.z + (Math.random() - 0.5) * 2.4,
         vx: 0, vy: 0.6 + Math.random() * 0.6, vz: 0, life: 1.6, size: 0.08, color: EMBER, wobble: 1, drag: 0.4 });
@@ -2265,6 +2637,8 @@ function start() {
   let lastFirefly = 0;
   let lastGuide = 0;
   const trackerObj = document.querySelector('#tracker .obj');
+  const lookTarget = new THREE.Vector3();
+  const cineV = new THREE.Vector3();
 
   function update(dt) {
     gameTime += dt;
@@ -2309,20 +2683,8 @@ function start() {
         talkToLumen();
       }
     }
-    // procedural animation: stride bob, lean, cloak and scarf sway, sword swing, collapse on death
-    const stride = moving ? gameTime * 11 : 0;
-    hero.body.position.y = moving ? Math.abs(Math.sin(stride)) * 0.06 : Math.sin(gameTime * 2) * 0.01;
-    hero.body.rotation.x = THREE.MathUtils.lerp(hero.body.rotation.x, hero.dead ? -1.4 : (moving ? 0.14 : 0), Math.min(1, dt * 10));
-    hero.body.rotation.z = moving ? Math.sin(stride) * 0.04 : 0;
-    hero.scarf.rotation.x = -0.25 - (moving ? 0.6 + Math.sin(gameTime * 9) * 0.15 : Math.sin(gameTime * 1.5) * 0.05);
-    if (hero.swing > 0) {
-      hero.swing = Math.max(0, hero.swing - dt * 5.5);
-      const t = 1 - hero.swing;
-      hero.sword.rotation.set(-1.3, -1.8 + t * 3.6, 0);
-    } else {
-      hero.sword.rotation.x = THREE.MathUtils.lerp(hero.sword.rotation.x, 0.35, Math.min(1, dt * 8));
-      hero.sword.rotation.y = THREE.MathUtils.lerp(hero.sword.rotation.y, 0, Math.min(1, dt * 8));
-    }
+    animateHero(dt, now, moving);
+    pushOut(hp, 0.4);
     heroLight.position.set(hp.x + Math.sin(hero.holder.rotation.y) * 0.3, 1.5, hp.z + Math.cos(hero.holder.rotation.y) * 0.3);
 
     // Elder Lumen turns to watch you when you come near
@@ -2364,6 +2726,9 @@ function start() {
         gate.opening = true;
         gate.start = now;
         quest.stage = 3;
+        hero.target = null;
+        hero.lockUntil = now + 5;
+        playCinematic(() => tmpFocus.set(GATE.x, 2.6, GATE.z), 0.35, 12, 10, 5.5);
       } else if (quest.stage < 2 && !quest.gateWarned) {
         quest.gateWarned = true;
         toast('The gate is sealed. Three sockets above it lie dark.');
@@ -2518,28 +2883,40 @@ function start() {
     }
 
     // camera
-    cam.yaw += (cam.yawTarget - cam.yaw) * Math.min(1, dt * 8);
-    cam.focus.lerp(new THREE.Vector3(hp.x, 1.0, hp.z), Math.min(1, dt * 9));
-    // auto camera: low and cinematic while exploring, rises to a tactical view when something is hunting you,
-    // and pulls back further for the boss so its attacks stay readable
-    let pitchDeg = cam.pitch;
-    let baseDist = cam.dist;
+    // in the boss fight (any camera) it pulls back and leans toward the Warden so the hero and its attacks both fit
+    const bossFight = ['wake', 'fight'].includes(boss.state);
+    cam.boss += ((bossFight ? 1 : 0) - cam.boss) * Math.min(1, dt * 1.5);
+    const bp = boss.root.position;
+    cam.focus.lerp(tmpFocus.set(hp.x + (bp.x - hp.x) * 0.3 * cam.boss, 1.0, hp.z + (bp.z - hp.z) * 0.3 * cam.boss), Math.min(1, dt * 9));
+    // auto camera: low and cinematic while exploring, rises to a tactical view when something is hunting you
+    let pitchDeg = cam.pitch + cam.boss * 4;
+    let baseDist = cam.dist + cam.boss * 3;
     if (cam.auto) {
       const engaged = orbs.length > 0 || enemies.some(e => e.state === 'aggro' && e.root.position.distanceTo(hp) < 14);
-      const bossFight = ['wake', 'fight'].includes(boss.state);
       cam.combat += ((engaged || bossFight ? 1 : 0) - cam.combat) * Math.min(1, dt * (engaged || bossFight ? 2.5 : 0.7));   // rise fast, settle slowly
-      cam.boss += ((bossFight ? 1 : 0) - cam.boss) * Math.min(1, dt * 1.5);
       pitchDeg = THREE.MathUtils.lerp(26, 50, cam.combat) + cam.boss * 4;
       baseDist = THREE.MathUtils.lerp(9.5, 13.5, cam.combat) + cam.boss * 4;
     }
-    const pitch = THREE.MathUtils.degToRad(THREE.MathUtils.clamp(pitchDeg + cam.orbitPitch, 10, 85));
+    const pitch = THREE.MathUtils.degToRad(pitchDeg);
     const dist = baseDist * cam.zoom;
-    camera.position.set(
-      cam.focus.x + Math.sin(cam.yaw) * Math.cos(pitch) * dist,
-      cam.focus.y + Math.sin(pitch) * dist,
-      cam.focus.z + Math.cos(cam.yaw) * Math.cos(pitch) * dist,
-    );
-    camera.lookAt(cam.focus);
+    // always south of the hero, looking north
+    camera.position.set(cam.focus.x, cam.focus.y + Math.sin(pitch) * dist, cam.focus.z + Math.cos(pitch) * dist);
+    lookTarget.copy(cam.focus);
+    if (cine) {
+      // blend into the cutscene angle and back out again, never a hard cut
+      const t = (now - cine.start) / cine.seconds;
+      const w = THREE.MathUtils.smoothstep(Math.min(t, 1 - t) * cine.seconds, 0, 0.7);
+      const f = cine.focus();
+      const cp = THREE.MathUtils.degToRad(cine.pitch);
+      cineV.set(f.x + Math.sin(cine.yaw) * Math.cos(cp) * cine.dist, f.y + Math.sin(cp) * cine.dist, f.z + Math.cos(cine.yaw) * Math.cos(cp) * cine.dist);
+      camera.position.lerp(cineV, w);
+      lookTarget.lerp(f, w);
+      if (t >= 1) {
+        cine = null;
+        letterbox(false);
+      }
+    }
+    camera.lookAt(lookTarget);
     if (cam.shake > 0) {
       camera.position.x += (Math.random() - 0.5) * cam.shake;
       camera.position.y += (Math.random() - 0.5) * cam.shake;
@@ -2569,31 +2946,17 @@ function start() {
     const real = Math.min(clock.getDelta(), 0.05);
     const dt = performance.now() < hitStopUntil ? 0 : real;   // hit-stop: freeze for a split second on impact
     update(dt);
-    if (settings.look === 'ink') {
-      updateOcclusion(W(), H());
-      renderer.setRenderTarget(inkTarget);
-      renderer.render(scene, camera);
-      renderer.setRenderTarget(null);
-      inkQuad.render(renderer);
-    } else if (settings.look === 'pixel') {
-      updateOcclusion(pixTarget.width, pixTarget.height);
-      renderer.setRenderTarget(pixTarget);
-      renderer.render(scene, camera);
-      renderer.setRenderTarget(null);
-      pixQuad.render(renderer);
-    } else if (!quality.post) {
+    if (settings.look === 'hd2d') renderHeroSprite();
+    updateOcclusion(W(), H());
+    if (!quality.post) {
       // low quality: straight to the screen, no glow or grade passes
-      if (settings.look === 'hd2d') renderHeroSprite();
-      updateOcclusion(W(), H());
       renderer.setRenderTarget(null);
       renderer.render(scene, camera);
-    } else if (settings.look === 'hd2d' || settings.look === 'hybrid') {
-      if (settings.look === 'hd2d') renderHeroSprite();
-      updateOcclusion(W(), H());
+    } else {
       hdBloom.strength = settings.look === 'hd2d' ? 1.1 : 0.85;
       if (quality.dof) {
         dofQuad.material.uniforms.strength.value = settings.look === 'hd2d' ? 1 : 0.45;
-        renderer.setRenderTarget(inkTarget);
+        renderer.setRenderTarget(sceneTarget);
         renderer.render(scene, camera);
         dofQuad.material.uniforms.focus.value = camera.position.distanceTo(hero.holder.position);
         renderer.setRenderTarget(hdTarget);
@@ -2607,10 +2970,6 @@ function start() {
       grade.material.uniforms.tDiffuse.value = hdTarget.texture;
       grade.material.uniforms.time.value = gameTime % 100;
       gradeQuad.render(renderer);
-    } else {
-      updateOcclusion(W(), H());
-      grade.uniforms.time.value = gameTime % 100;
-      composer.render();
     }
     frames++;
     if (performance.now() - fpsAt > 1000) {
@@ -2632,21 +2991,16 @@ function start() {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
-    composer.setPixelRatio(pixelRatio);
-    composer.setSize(window.innerWidth, window.innerHeight);
-    inkTarget.setSize(W(), H());
-    inkQuad.material.uniforms.res.value.set(W(), H());
+    sceneTarget.setSize(W(), H());
     hdTarget.setSize(W(), H());
     hdBloom.setSize(window.innerWidth, window.innerHeight);
     dofQuad.material.uniforms.res.value.set(W(), H());
-    pixTarget.setSize(Math.floor(window.innerWidth / PIXEL), Math.floor(window.innerHeight / PIXEL));
-    pixQuad.material.uniforms.res.value.set(pixTarget.width, pixTarget.height);
     pMat.uniforms.scale.value = window.innerHeight * 0.9;
   }
   window.addEventListener('resize', onResize);
 
   window.proto = { hero, enemies, boss, quest, useSkill, pointer, camera, setPreset, setLook, setQuality, renderer, obstacles,
-    talk: talkToLumen, advance: () => dialog && advanceDialog(), cam,
+    talk: talkToLumen, advance: () => dialog && advanceDialog(), cam, now: () => clock.elapsedTime,
     sizes: () => Object.fromEntries(MODEL_IDS.map(id => [id, modelSize(id).size.toArray().map(v => +v.toFixed(2))])),
     moveTo: (x, z) => { hero.target = new THREE.Vector3(x, 0, z); },
     teleport: (x, z) => { hero.holder.position.set(x, 0, z); cam.focus.set(x, 1, z); } };

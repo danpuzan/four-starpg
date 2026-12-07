@@ -74,7 +74,78 @@ Goal: subclasses that feel unique, not like WoW or PoE classes.
 - **Performance:** forest and ferns are instanced (1 draw call per batch); camera far plane ends at the fog; Quality
   Low/Medium/High (resolution, shadows, glow/blur, particles); a "running slow?" hint after 5 s under 28 fps.
 
-## Roadmap ideas
+### Camera, look and seeing the hero (12/06 evening)
+- **Looks:** only two remain: **Pixel hero** (HD-2D, default) and **Hybrid 3D**. Realistic, ink and pixel-3D were removed.
+- **Camera:** **PoE (fixed, default)** or **Auto** (low while exploring, rises in fights). The camera never rotates (no right-drag,
+  no Z/C); the wheel zooms a little. The pixel hero is now rendered from the camera's own angle, so it works from above.
+- **Cutscenes** borrow the camera for a few seconds with letterbox bars: the gate opening, and the Warden's intro (low angle,
+  looking up at it while it rises and roars). This is where the low cinematic angle lives now.
+- **Seeing the hero** (how fixed-camera ARPGs do it): (1) level design: any tree just south of open ground grows short,
+  because the camera always looks north; (2) anything still in the way is cut in a soft oval around the hero; (3) if he is hidden
+  anyway, his flat blue silhouette shows through (Diablo / WoW style).
+
+### The Hollow Warden, rebuilt from Dan's sketch
+- Hunched brute: squat legs, huge knuckle-dragging forearms with broken shackles, rock growths on the shoulders, ragged loincloth.
+- Bone mask painted like the sketch (ink cracks and hatching), hollow white eyes, two swept horns and black spikes fanning out.
+- Ash-grey stone flesh with ember cracks; the cracks and eyes burn red in phase 2. Breathing, jaw that drops to roar.
+- Fully jointed and animated in code (feet stay planted while it squats, walks, leaps and smashes). When Dan's drawn version
+  exists, this rig is what the cutout parts attach to.
+
+### Combat pacing (between WoW and PoE)
+- Rule of thumb: each swing is a committed, readable move, but hits hard and wide, so packs die fast.
+- **Slash (Q):** windup 0.17 s, hits at the end, wide arc, 24-30 dmg, 0.75 s cooldown. A half step forward, hit-stop, and a soft
+  blade trail instead of a bright flash.
+- **Bolt (W)** 26 dmg / 1.2 s. **Dash (E)** 2.5 s. **Nova (R)** 22 dmg AoE / 6 s.
+- Targets: normal enemy dies in 2 hits; a 3-4 enemy pack in about 5-8 s; the boss in about 2-3 minutes.
+- Open question for Dan after playing: is the slash too slow, and do packs feel fast enough?
+
+## The gameplay loop (strategic plan)
+
+### One base loop, four flavors
+Every class shares the same skeleton; each class changes what fighting, loot and growth *mean*.
+
+| Layer | Shared skeleton | Vanguard (action) | Brawler (fighting) | Duelist (cards) | Beastbinder (tamer) |
+|---|---|---|---|---|---|
+| Moment (10-60 s) | Read enemy, act, avoid, finish | Dodge telegraphs, aim spells | Inputs, combos, blocks | Play the right card at the right time | Pick moves, swap creatures |
+| Encounter reward | XP, drops, a little gold | Gear with rarities | Techniques / stances, wraps | Cards (rarity, foils) | Catches, creature gear, treats |
+| Session (15-40 min) | Quest -> area -> boss | Build toward a spell combo | Learn a new move list | Improve the deck | Train the team |
+| Long term | Stars (chapters), regions, story | Skill tree + gear build | Moveset mastery | Collection + deck archetypes | Collection + evolutions |
+| Exploration tool | Each class opens different paths | Blink / leap | Smash walls, climb | Summon a bridge / light | Ride, swim, dig |
+
+### Pillars to plan for (beyond kill / loot / level / buy-sell)
+- **Luck and loot:** rarity tiers (common, magic, rare, epic, legendary, star-touched); visible drop beams by rarity; a small
+  "luck" stat; **bad-luck protection** (each miss raises the next chance, so nobody goes 200 kills without an upgrade);
+  guaranteed boss drops plus a rare chase item per boss; rare "lucky" events (a golden enemy, a shrine that doubles drops).
+- **Economy:** gold for vendors and repairs is boring. Better: crafting materials as the currency (PoE orbs idea, single-player):
+  reroll, upgrade, add a stat. Sinks keep loot valuable; a vendor that buys junk keeps bags clean.
+- **Build choices:** skill tree or learned skills (Dan's idea: learned in the world), item affixes that change how skills work,
+  not just bigger numbers.
+- **Difficulty and pacing:** regions with level bands, elites with modifiers, optional harder versions of bosses.
+- **Exploration rewards:** secrets, shrines, lore stones, shortcuts that unlock (Dark Souls style), map fragments.
+- **Story beats:** one per star; NPCs who change as stars return.
+- **Replay / endgame:** 4 classes = 4 playthroughs; later: harder world tier, challenge rifts, collections to complete.
+- **Feel and settings:** hit-stop, screen shake, sound; quality presets; key rebinding; colorblind-safe telegraphs.
+- **Saves:** local first (localStorage), maybe cloud later; never lose progress.
+
+### Roadmap (phases, each ends with a playable build Dan judges)
+1. **Vertical slice (now):** one region, one quest, one boss, final camera and look. *Exit:* Dan picks look and camera, combat feels good.
+2. **Core systems:** loot with rarities + inventory + equipment, XP and levels, gold/materials, save/load, one vendor.
+   *Exit:* killing things is rewarding for 30+ minutes.
+3. **Content pipeline:** Dan's art in the game (cutout rig for bosses, sprite sheets or rigs for characters), a simple region
+   editor or data files, region streaming (load the next area while you walk). *Exit:* a new area takes days, not weeks.
+4. **Chapter 1 complete:** 3-4 areas, side quests, 3 bosses, the first star story. *Exit:* 1-2 hours of game Dan is proud of.
+5. **Second class** (probably Beastbinder or Duelist), reusing the loop with its own battle screen. Then the other two.
+6. **Polish and release:** sound and music, settings menu, tutorial, performance pass on a weak laptop, itch.io page.
+
+### Good references for planning an RPG
+- **Book:** *The Art of Game Design: A Book of Lenses* (Jesse Schell): a checklist of 100+ "lenses" (questions to ask about any design).
+- **Book:** *Level Up! The Guide to Great Video Game Design* (Scott Rogers): very practical; has a game design document template.
+- **YouTube:** Tim Cain (co-creator of Fallout) has hundreds of short videos on making RPGs, from loot to quests to scope.
+- **GDC talks (free on YouTube):** the Diablo 1 / Diablo 2 postmortems, Path of Exile talks by Chris Wilson (loot and economy),
+  "The Design of Hades" (Supergiant), and "Juice it or lose it" (game feel).
+- **Practice:** keep this file as the game design document; every decision goes in the log below.
+
+## Roadmap ideas (older list, see phases above)
 1. Dan play-tests v0.2 feel; tune speeds, hit-stop, dash distance
 2. More Vanguard spells (Dan's ideas) and a boss
 3. Bigger world: more regions and map transitions
@@ -96,4 +167,10 @@ Goal: subclasses that feel unique, not like WoW or PoE classes.
 - 2026-12-06: Dan prefers WoW-style aggro (small radius, packs, leashing) over being swarmed from far away.
 - 2026-12-06: Built the "First Star" quest test (Lumen, fragments, gate, Hollow Warden). Camera/style still open:
   Dan likes Hybrid (E), and also HD-2D pixel hero in 3D for how big the world feels.
-- Next up (agreed): Diablo-style gear and rarity loot for the Vanguard.
+- 2026-12-06 (evening): Dan narrowed it down: Pixel hero or Hybrid look; PoE fixed camera (likely) or Auto; the low cinematic angle
+  only for cutscenes. Other looks and the free camera were removed. Dan wants to keep the camera un-adjustable.
+- 2026-12-06: Combat pacing between WoW and PoE: slower, weightier slash (real windup and follow-through), longer cooldowns,
+  bigger hits, so packs still die fast. Dan's first boss sketch (horned, spiked mask; huge forearms) became the Hollow Warden.
+- 2026-12-06: Dan may draw bosses as cutout parts (about 14-22 pieces per view, front + side) rigged in code; see the
+  boss section above. Not decided yet whether he will draw them.
+- Next up (agreed): Diablo-style gear and rarity loot for the Vanguard (phase 2 of the roadmap).
