@@ -152,7 +152,9 @@ function start() {
   document.getElementById('loading').remove();
 
   // ---------- renderer, scene, camera ----------
-  let quality = QUALITY[params.get('q')] || QUALITY.high;
+  // phones and tablets start on Low; they run hot and slow on High
+  const touchFirst = window.matchMedia('(pointer: coarse)').matches;
+  let quality = QUALITY[params.get('q')] || (touchFirst ? QUALITY.low : QUALITY.high);
   let pixelRatio = quality.ratio;
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: TEST_MODE });
   renderer.setPixelRatio(pixelRatio);
@@ -1642,6 +1644,7 @@ function start() {
     const hit = new THREE.Vector3();
     return raycaster.ray.intersectPlane(groundPlane, hit) ? hit : null;
   }
+  let movePointer = null;   // the finger (or mouse) steering the hero; a second finger can tap skills
   renderer.domElement.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     if (dialog) {
@@ -1649,6 +1652,7 @@ function start() {
       return;
     }
     mouseHeld = true;
+    movePointer = e.pointerId;
     pointer.x = e.clientX;
     pointer.y = e.clientY;
     const p = cursorGround();
@@ -1664,12 +1668,19 @@ function start() {
   });
   renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
   window.addEventListener('pointermove', (e) => {
+    // on touch only the steering finger aims; tapping a skill must not move the aim onto the button
+    if (e.pointerType !== 'mouse' && e.pointerId !== movePointer) return;
     pointer.x = e.clientX;
     pointer.y = e.clientY;
   });
-  window.addEventListener('pointerup', (e) => {
-    if (e.button === 0) mouseHeld = false;
-  });
+  const releasePointer = (e) => {
+    if (e.pointerType === 'mouse' ? e.button === 0 : e.pointerId === movePointer) {
+      mouseHeld = false;
+      movePointer = null;
+    }
+  };
+  window.addEventListener('pointerup', releasePointer);
+  window.addEventListener('pointercancel', releasePointer);
   window.addEventListener('blur', () => { mouseHeld = false; for (const k in keys) keys[k] = false; });
   const cooldowns = { q: 0, w: 0, e: 0, r: 0 };
   let buffered = null;   // a skill pressed while busy fires the moment the hero is free
@@ -1687,6 +1698,21 @@ function start() {
     keys[k] = true;
   });
   window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
+  // touch: tap a skill slot (it aims where you last touched the ground), tap the prompt to talk
+  document.querySelectorAll('.slot').forEach(slot => slot.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!dialog) buffered = { key: slot.dataset.skill, at: clock.elapsedTime };
+  }));
+  promptEl.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    if (!dialog && !hero.dead) talkToLumen();
+  });
+  document.getElementById('menuBtn').addEventListener('click', () => {
+    const panel = document.getElementById('panel');
+    panel.style.display = panel.style.display === 'none' ? '' : 'none';
+  });
+  if (touchFirst) document.getElementById('panel').style.display = 'none';
   // a little zoom only; the angle itself never changes
   window.addEventListener('wheel', (e) => {
     cam.zoom = THREE.MathUtils.clamp(cam.zoom * (e.deltaY > 0 ? 1.08 : 0.92), 0.8, 1.25);

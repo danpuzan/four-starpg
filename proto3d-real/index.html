@@ -2,13 +2,17 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
   <title>Four-StaRPG The First Star</title>
   <style>
     html, body {
       margin: 0;
       height: 100%;
       overflow: hidden;
+      overscroll-behavior: none;
+      touch-action: none;
+      -webkit-touch-callout: none;
+      -webkit-user-select: none;
       background: #05060c;
       color: #e6e2d6;
       font-family: Georgia, "Times New Roman", serif;
@@ -17,10 +21,23 @@
     canvas {
       display: block;
     }
-    #panel {
+    #menuBtn {
       position: absolute;
       top: 12px;
       left: 12px;
+      padding: 6px 12px;
+      background: rgba(8, 9, 16, 0.8);
+      border: 1px solid #4a4436;
+      color: #d9c79b;
+      font: 13px Georgia, serif;
+      cursor: pointer;
+    }
+    #panel {
+      position: absolute;
+      top: 50px;
+      left: 12px;
+      max-height: calc(100vh - 170px);
+      overflow-y: auto;
       max-width: min(400px, calc(100vw - 48px));
       padding: 10px 14px;
       background: rgba(8, 9, 16, 0.72);
@@ -133,6 +150,18 @@
       justify-content: center;
       font-size: 13px;
       color: #d9c79b;
+      cursor: pointer;
+    }
+    /* phones: bigger thumb targets */
+    @media (pointer: coarse) {
+      .slot {
+        width: 58px;
+        height: 58px;
+      }
+      #prompt {
+        font-size: 16px;
+        padding: 8px 16px;
+      }
     }
     .slot .key {
       position: absolute;
@@ -284,9 +313,11 @@
   <div id="loading">Loading scanned models... <span id="loadPct">0%</span></div>
   <div id="overlay"></div>
   <div id="bars"></div>
+  <button id="menuBtn">Menu</button>
   <div id="panel">
     <h1>The First Star &mdash; quest test</h1>
     <div><b>Click / hold</b> to move &middot; <b>Q</b> slash &middot; <b>W</b> starbolt &middot; <b>E</b> dash &middot; <b>R</b> nova &middot; <b>F</b> talk</div>
+    <div class="small">Phone: tap or hold the ground to move, tap a skill button (it aims where your finger last touched), tap Lumen or "Talk" to talk.</div>
     <div class="small">Spells aim at the cursor. Wheel: zoom a little &middot; 1 / 2: look &middot; H: hide this panel.
       Enemies only notice you up close, and give up if you lead them far from home. Red shapes on the ground = an attack is coming: get out or dash (E) through it.</div>
     <div>Quality:
@@ -311,7 +342,7 @@
   <div id="bossbar"><div class="name">THE HOLLOW WARDEN</div><div class="bar"><div class="fill"></div></div></div>
   <div id="title"><div class="big"></div><div class="sub"></div></div>
   <div id="toast"></div>
-  <div id="prompt">F / click: Talk</div>
+  <div id="prompt">F / tap: Talk</div>
   <div id="dialog"><div class="who"></div><div class="text"></div><div class="hint">Click or press F to continue</div></div>
   <div id="hud">
     <div id="life"><div id="lifeFill"></div></div>
