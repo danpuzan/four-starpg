@@ -12,6 +12,7 @@ import { mergeBufferGeometries } from '../lib3d/jsm/utils/BufferGeometryUtils.js
 import { ShaderPass } from '../lib3d/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from '../lib3d/jsm/postprocessing/UnrealBloomPass.js';
 import { FullScreenQuad } from '../lib3d/jsm/postprocessing/Pass.js';
+import * as Loot from './loot.js';
 
 const params = new URLSearchParams(location.search);
 const TEST_MODE = params.has('test');   // headless tests: drive frames with timers instead of the screen refresh
@@ -43,6 +44,17 @@ const ENEMY = {
   hollow: { hp: 46, aggro: 6, social: 6, leash: 16, speed: 3.4, reach: 1.9, windup: 0.55, damage: 12, attackEvery: 1.5, respawn: 45, hitR: 0.6, hitY: 1.0 },
 };
 const BOSS = { hp: 900, wake: 13.5, speed: 2.6, cleave: 28, slam: 32, orbDamage: 10 };
+// rewards. dropChance = odds a normal kill drops an item; champions ("Starstruck", glowing gold) always drop two,
+// Glimmering or better. Pack level = item level of what drops there, so the far side of the map drops better gear.
+const REWARD = {
+  xp: { wisp: 15, hollow: 20, boss: 350, fragment: 30, gate: 50 },
+  dropChance: { wisp: 0.3, hollow: 0.35 },
+  dust: { wisp: [1, 3], hollow: [2, 4] },
+  champion: { chance: 0.12, hp: 2.5, xp: 3 },
+  packLevel: { west: 1, lurker: 2, ruins: 2, east: 3, ravine: 4, boss: 5 },
+  bossLevel: 6,
+  bag: 24,
+};
 
 // ---------- the map ----------
 const START = { x: 0, z: 35 };
@@ -152,9 +164,7 @@ function start() {
   document.getElementById('loading').remove();
 
   // ---------- renderer, scene, camera ----------
-  // phones and tablets start on Low; they run hot and slow on High
-  const touchFirst = window.matchMedia('(pointer: coarse)').matches;
-  let quality = QUALITY[params.get('q')] || (touchFirst ? QUALITY.low : QUALITY.high);
+  let quality = QUALITY[params.get('q')] || QUALITY.high;
   let pixelRatio = quality.ratio;
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: TEST_MODE });
   renderer.setPixelRatio(pixelRatio);
@@ -761,8 +771,13 @@ function start() {
     return g;
   };
 
-  const hero = { holder: new THREE.Group(), body: new THREE.Group(), hp: HERO.maxHp, target: null, lockUntil: 0, dodge: null, dead: false,
-    slash: null, wantTalk: false, rig: {} };
+  // the player's progress: level, gear, bag and currency. `dry` counts item drops since the last Bright one.
+  // Nothing is saved yet: a reload starts over (saving is its own design discussion).
+  const player = { level: 1, xp: 0, stardust: 0, bag: new Array(REWARD.bag).fill(null), equip: {}, dry: 0 };
+  player.equip.weapon = Loot.rollItem(0, 0, Math.random, 'weapon');   // a Dull blade, so the first upgrade feels like one
+  let stats = Loot.computeStats(player.level, player.equip);
+  const hero = { holder: new THREE.Group(), body: new THREE.Group(), hp: stats.maxHp, target: null, lockUntil: 0, dodge: null, dead: false,
+    slash: null, wantTalk: false, stuckFor: 0, rig: {} };
   {
     const rig = hero.rig;
     // legs: thigh -> knee -> boot
@@ -1238,7 +1253,7 @@ function start() {
     openDialog('Elder Lumen', lumenLines(), () => {
       if (quest.stage === 0) quest.stage = 1;
       else if (quest.stage === 4) quest.stage = 5;
-      hero.hp = HERO.maxHp;
+      hero.hp = stats.maxHp;
     });
   }
   function objective() {
@@ -1324,13 +1339,27 @@ function start() {
     const T = ENEMY[type];
     const e = { type, ...parts, pack, home: new THREE.Vector3(x, type === 'wisp' ? 1.4 : 0, z), hp: T.hp, maxHp: T.hp,
       hitR: T.hitR, hitY: T.hitY, state: dormant ? 'dormant' : 'idle', seed: Math.random() * 10, nextShot: 0, nextAttack: 0,
-      attack: null, deadUntil: 0, pulse: 0, flashUntil: 0 };
+      attack: null, deadUntil: 0, pulse: 0, flashUntil: 0, level: REWARD.packLevel[pack], champion: false };
     e.root.position.copy(e.home);
     e.root.rotation.y = Math.random() * 6;
     e.root.visible = !dormant;
     scene.add(e.root);
     enemies.push(e);
+    setChampion(e, !dormant && Math.random() < REWARD.champion.chance);
     return e;
+  }
+  // "Starstruck" champions: a sliver of the fallen star got into them. Bigger, gold-lit, tougher, and they always drop loot.
+  function setChampion(e, on) {
+    e.champion = on;
+    if (on && !e.champGlow) {
+      e.champGlow = halo([2.4, 1.7, 0.4], e.type === 'wisp' ? 2.2 : 2.8);
+      e.champGlow.position.y = e.type === 'wisp' ? 0 : 1.1;
+      e.root.add(e.champGlow);
+    }
+    if (e.champGlow) e.champGlow.visible = on;
+    e.root.scale.setScalar(on ? (e.type === 'wisp' ? 1.5 : 1.22) : 1);
+    e.maxHp = Math.round(ENEMY[e.type].hp * (on ? REWARD.champion.hp : 1));
+    e.hp = e.maxHp;
   }
   // packs: the west clearing, the lone lurker by the road, the ruins, the east stones, the ravine
   [[-11, 19.5], [-15, 20.5], [-13, 24.5]].forEach(([x, z]) => addEnemy('hollow', x, z, 'west'));
@@ -1644,7 +1673,6 @@ function start() {
     const hit = new THREE.Vector3();
     return raycaster.ray.intersectPlane(groundPlane, hit) ? hit : null;
   }
-  let movePointer = null;   // the finger (or mouse) steering the hero; a second finger can tap skills
   renderer.domElement.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     if (dialog) {
@@ -1652,7 +1680,6 @@ function start() {
       return;
     }
     mouseHeld = true;
-    movePointer = e.pointerId;
     pointer.x = e.clientX;
     pointer.y = e.clientY;
     const p = cursorGround();
@@ -1668,21 +1695,15 @@ function start() {
   });
   renderer.domElement.addEventListener('contextmenu', e => e.preventDefault());
   window.addEventListener('pointermove', (e) => {
-    // on touch only the steering finger aims; tapping a skill must not move the aim onto the button
-    if (e.pointerType !== 'mouse' && e.pointerId !== movePointer) return;
     pointer.x = e.clientX;
     pointer.y = e.clientY;
   });
-  const releasePointer = (e) => {
-    if (e.pointerType === 'mouse' ? e.button === 0 : e.pointerId === movePointer) {
-      mouseHeld = false;
-      movePointer = null;
-    }
-  };
-  window.addEventListener('pointerup', releasePointer);
-  window.addEventListener('pointercancel', releasePointer);
+  window.addEventListener('pointerup', (e) => {
+    if (e.button === 0) mouseHeld = false;
+  });
   window.addEventListener('blur', () => { mouseHeld = false; for (const k in keys) keys[k] = false; });
   const cooldowns = { q: 0, w: 0, e: 0, r: 0 };
+  const cdSpan = { q: 1, w: 1, e: 1, r: 1 };   // the full length of each running cooldown, for the HUD sweep
   let buffered = null;   // a skill pressed while busy fires the moment the hero is free
   window.addEventListener('keydown', (e) => {
     const k = e.key.toLowerCase();
@@ -1692,27 +1713,18 @@ function start() {
     }
     if (dialog) return;
     if (SKILLS[k] && !e.repeat) buffered = { key: k, at: clock.elapsedTime };
+    if (k === 'i' && !e.repeat) toggleInventory();
+    if (k === 'escape') toggleInventory(false);
     if (k === 'h') document.getElementById('panel').style.display = document.getElementById('panel').style.display === 'none' ? '' : 'none';
     if (k === '1') setLook('hd2d');
     if (k === '2') setLook('hybrid');
     keys[k] = true;
   });
   window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
-  // touch: tap a skill slot (it aims where you last touched the ground), tap the prompt to talk
-  document.querySelectorAll('.slot').forEach(slot => slot.addEventListener('pointerdown', (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (!dialog) buffered = { key: slot.dataset.skill, at: clock.elapsedTime };
-  }));
   promptEl.addEventListener('pointerdown', (e) => {
     e.stopPropagation();
     if (!dialog && !hero.dead) talkToLumen();
   });
-  document.getElementById('menuBtn').addEventListener('click', () => {
-    const panel = document.getElementById('panel');
-    panel.style.display = panel.style.display === 'none' ? '' : 'none';
-  });
-  if (touchFirst) document.getElementById('panel').style.display = 'none';
   // a little zoom only; the angle itself never changes
   window.addEventListener('wheel', (e) => {
     cam.zoom = THREE.MathUtils.clamp(cam.zoom * (e.deltaY > 0 ? 1.08 : 0.92), 0.8, 1.25);
@@ -1900,6 +1912,290 @@ function start() {
   setLook(params.get('look') === 'hybrid' ? 'hybrid' : 'hd2d');
   document.querySelectorAll('[data-quality]').forEach(b => b.classList.toggle('on', QUALITY[b.dataset.quality] === quality));
 
+  // ---------- xp and levels ----------
+  function gainXp(amount, at) {
+    if (player.level >= Loot.MAX_LEVEL) return;
+    player.xp += amount;
+    damageNumber(at.x, (at.y || 0) + 2.6, at.z, '+' + amount + ' xp', '#b9a8ff');
+    while (player.level < Loot.MAX_LEVEL && player.xp >= Loot.xpToNext(player.level)) {
+      player.xp -= Loot.xpToNext(player.level);
+      player.level++;
+      refreshStats();
+      hero.hp = stats.maxHp;
+      const p = hero.holder.position;
+      burst(p.x, 1, p.z, 80, [2.6, 2.0, 0.7], { speed: 5, life: 1.1, size: 0.25, gravity: 0, up: 2.5 });
+      ringFx(p.x, p.z, 3.5, [2.6, 2.0, 0.7], 0.7);
+      flashLight(p.x, 2, p.z, 0xffd27a, 6, 0.6);
+      showTitle('LEVEL ' + player.level, '+6% damage · +12 life · fully healed', 2.5);
+    }
+  }
+  function refreshStats() {
+    stats = Loot.computeStats(player.level, player.equip);
+    hero.hp = Math.min(hero.hp, stats.maxHp);
+    renderInventory();
+  }
+
+  // ---------- loot on the ground ----------
+  // Every item pops out of the kill, lands, and stands in a beam of its rarity's color with a clickable name
+  // (like PoE's labels). Walk over it to pick it up. Stardust motes drift to you on their own.
+  const labelsEl = document.getElementById('labels');
+  const drops = [];
+  const dusts = [];
+  const dropGeo = new THREE.OctahedronGeometry(0.16, 0);
+  const beamGeo = new THREE.CylinderGeometry(0.06, 0.14, 7, 8, 1, true);
+  beamGeo.translate(0, 3.5, 0);
+  const dustGeo = new THREE.SphereGeometry(0.07, 6, 4);
+  const dustMat = glowMat([0.9, 1.6, 3.2]);
+  const dullGlow = [1.3, 1.25, 1.15];
+  let bagFullWarned = 0;
+  function dropItem(x, z, ilvl, minRarity) {
+    const rarity = Loot.rollRarity(stats.luckPct, player.dry, minRarity);
+    // bad-luck protection: every drop that is not Bright or better makes the next one likelier to be
+    player.dry = rarity >= Loot.BRIGHT ? 0 : player.dry + 1;
+    spawnDrop(Loot.rollItem(ilvl, rarity), x, z);
+  }
+  function spawnDrop(item, x, z) {
+    const R = Loot.RARITIES[item.rarity];
+    const a = Math.random() * Math.PI * 2;
+    const r = 0.6 + Math.random() * 1.0;
+    const to = walkable(new THREE.Vector3(x + Math.cos(a) * r, 0, z + Math.sin(a) * r));
+    const group = new THREE.Group();
+    const shard = new THREE.Mesh(dropGeo, glowMat(R.beam || dullGlow));
+    group.add(shard);
+    if (R.beam) {
+      const beam = new THREE.Mesh(beamGeo, glowMat(R.beam));
+      beam.material.opacity = item.rarity >= 3 ? 0.5 : 0.28;
+      beam.scale.y = item.rarity >= 3 ? 1.4 : (item.rarity === 2 ? 1 : 0.55);
+      group.add(beam);
+    }
+    group.position.set(x, 0.3, z);
+    scene.add(group);
+    const label = document.createElement('div');
+    label.className = 'loot r' + item.rarity;
+    label.textContent = item.name;
+    label.style.color = R.color;
+    label.style.borderColor = R.color;
+    label.addEventListener('pointerdown', (ev) => {
+      ev.stopPropagation();
+      if (!dialog && !hero.dead) hero.target = to.clone();
+    });
+    labelsEl.appendChild(label);
+    drops.push({ item, group, shard, label, from: new THREE.Vector3(x, 0.3, z), to, born: clock.elapsedTime });
+    if (item.rarity >= 3) {
+      flashLight(to.x, 2, to.z, item.rarity === 4 ? 0xe690ff : 0xff8b3d, 8, 1.0);
+      burst(to.x, 1, to.z, 60, R.beam, { speed: 4, life: 1.2, size: 0.25, gravity: 0, up: 3 });
+      cam.shake = Math.max(cam.shake, item.rarity === 4 ? 0.4 : 0.2);
+      toast((item.rarity === 4 ? 'A CELESTIAL item fell from the sky: ' : 'Radiant drop: ') + item.name, 4);
+    }
+  }
+  function dropDust(x, z, amount) {
+    const motes = Math.min(5, amount);
+    for (let i = 0; i < motes; i++) {
+      const mesh = new THREE.Mesh(dustGeo, dustMat);
+      mesh.position.set(x + (Math.random() - 0.5) * 1.6, 0.4 + Math.random() * 0.6, z + (Math.random() - 0.5) * 1.6);
+      scene.add(mesh);
+      dusts.push({ mesh, value: Math.floor(amount / motes) + (i < amount % motes ? 1 : 0), seed: Math.random() * 6, speed: 0 });
+    }
+  }
+  function updateLoot(dt, now, hp) {
+    for (let i = drops.length - 1; i >= 0; i--) {
+      const d = drops[i];
+      const t = Math.min(1, (now - d.born) / 0.5);
+      // a short hop out of the corpse, then it rests and slowly turns
+      d.group.position.lerpVectors(d.from, d.to, t);
+      d.group.position.y = 0.3 + Math.sin(t * Math.PI) * 1.2;
+      d.shard.rotation.y += dt * 2;
+      d.shard.position.y = t < 1 ? 0 : Math.sin(now * 2.5 + d.item.uid) * 0.05;
+      d.screen = toScreen(d.group.position.x, 0.75, d.group.position.z);
+      d.label.style.display = tmpV.z < 1 ? '' : 'none';
+      if (t < 1 || hero.dead) continue;
+      if (Math.hypot(hp.x - d.to.x, hp.z - d.to.z) < 0.9) {
+        const free = player.bag.indexOf(null);
+        if (free < 0) {
+          if (now - bagFullWarned > 4) {
+            bagFullWarned = now;
+            toast('Your bag is full. Press I and right-click items to salvage them into stardust.');
+          }
+          continue;
+        }
+        player.bag[free] = d.item;
+        const R = Loot.RARITIES[d.item.rarity];
+        damageNumber(d.to.x, 1.6, d.to.z, d.item.name, R.color);
+        burst(d.to.x, 0.6, d.to.z, 14, R.beam || dullGlow, { speed: 2.5, life: 0.4, size: 0.14, gravity: 0, up: 2 });
+        scene.remove(d.group);
+        d.group.children.forEach(m => { if (m !== d.shard) m.material.dispose(); });
+        d.shard.material.dispose();
+        d.label.remove();
+        drops.splice(i, 1);
+        renderInventory();
+      }
+    }
+    // labels never overlap: nearer-the-bottom ones keep their spot, the rest stack upward (like PoE)
+    const placed = [];
+    for (const d of [...drops].sort((a, b) => b.screen.y - a.screen.y)) {
+      d.w = d.w || d.label.offsetWidth;
+      let y = d.screen.y;
+      for (let tries = 0; tries < 12; tries++) {
+        const hit = placed.find(b => Math.abs(b.x - d.screen.x) < (b.w + d.w) / 2 + 2 && Math.abs(b.y - y) < 19);
+        if (!hit) break;
+        y = hit.y - 19;
+      }
+      placed.push({ x: d.screen.x, y, w: d.w });
+      d.label.style.left = d.screen.x + 'px';
+      d.label.style.top = y + 'px';
+    }
+    for (let i = dusts.length - 1; i >= 0; i--) {
+      const m = dusts[i];
+      const p = m.mesh.position;
+      const dx = hp.x - p.x;
+      const dz = hp.z - p.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 4.5 && !hero.dead) {
+        m.speed = Math.min(14, m.speed + dt * 20);
+        p.x += dx / dist * m.speed * dt;
+        p.z += dz / dist * m.speed * dt;
+        p.y += (1.1 - p.y) * dt * 4;
+      } else {
+        p.y = 0.6 + Math.sin(now * 2 + m.seed) * 0.15;
+      }
+      if (dist < 0.5) {
+        player.stardust += m.value;
+        scene.remove(m.mesh);
+        dusts.splice(i, 1);
+        renderInventory();
+      }
+    }
+  }
+
+  // ---------- inventory (I) ----------
+  const invEl = document.getElementById('inv');
+  const tipEl = document.getElementById('tip');
+  let salvageArmed = null;   // Radiant and Celestial items need a second right-click to salvage
+  // the numbers a player cares about, for the stat sheet and the "if you equip this" comparison
+  function summary(s) {
+    const q = SKILLS.q.damage + 3;
+    return [
+      ['Slash damage', Math.round((q + s.damage) * s.dmgMult), ''],
+      ['Maximum life', s.maxHp, ''],
+      ['Damage taken', -Math.round(s.reduction * 100), '%'],
+      ['Critical chance', Math.round(s.crit * 100), '%'],
+      ['Faster cooldowns', Math.round((1 - s.cdMult) * 100), '%'],
+      ['Movement speed', Math.round(s.speedPct), '%'],
+      ['Life per hit', s.lifeOnHit, ''],
+      ['Life per second', Math.round(s.regen * 10) / 10, ''],
+      ['Luck', Math.round(s.luckPct), '%'],
+    ];
+  }
+  function cellHtml(item) {
+    if (!item) return '';
+    const b = Loot.BASES[item.base];
+    return '<span>' + Loot.SLOT_NAMES[b.slot] + '</span>';
+  }
+  function renderInventory() {
+    if (invEl.style.display !== 'block') return;
+    let eq = '';
+    for (const slot of Loot.SLOTS) {
+      const it = player.equip[slot];
+      eq += '<div class="eqrow"><div class="cell' + (it ? ' r' + it.rarity : '') + '" data-equip="' + slot + '">' + cellHtml(it) + '</div>' +
+        '<div class="eqname" style="color:' + (it ? Loot.RARITIES[it.rarity].color : '#5d5a52') + '">' + (it ? it.name : Loot.SLOT_NAMES[slot] + ': empty') + '</div></div>';
+    }
+    document.getElementById('equip').innerHTML = eq;
+    document.getElementById('bag').innerHTML = player.bag.map((it, i) =>
+      '<div class="cell' + (it ? ' r' + it.rarity : '') + '" data-bag="' + i + '">' + cellHtml(it) + '</div>').join('');
+    const need = Loot.xpToNext(player.level);
+    document.getElementById('charStats').innerHTML =
+      '<div class="lvl">Level ' + player.level + ' <span>' + Math.floor(player.xp) + ' / ' + need + ' xp</span></div>' +
+      summary(stats).map(([k, v, u]) => '<div class="st"><span>' + k + '</span><b>' + v + u + '</b></div>').join('') +
+      '<div class="st"><span>Stardust</span><b style="color:#9fc4ff">' + player.stardust + '</b></div>' +
+      '<div class="st" title="Each drop that is not Bright or better raises the odds of the next one. Resets on a Bright drop.">' +
+      '<span>Fortune building</span><b style="color:#f4d35e">+' + Math.round(player.dry * Loot.DRY_STEP * 100) + '%</b></div>';
+  }
+  function itemFromCell(el) {
+    if (el.dataset.bag !== undefined) return player.bag[+el.dataset.bag];
+    if (el.dataset.equip) return player.equip[el.dataset.equip];
+    return null;
+  }
+  function showTip(el, x, y) {
+    const item = itemFromCell(el);
+    if (!item) {
+      tipEl.style.display = 'none';
+      return;
+    }
+    const R = Loot.RARITIES[item.rarity];
+    const b = Loot.BASES[item.base];
+    let html = '<div class="tname" style="color:' + R.color + '">' + item.name + '</div>' +
+      '<div class="tsub">' + R.name + ' ' + Loot.SLOT_NAMES[b.slot] + ' · item level ' + item.ilvl + '</div>';
+    for (const l of Loot.describe(item)) html += '<div class="t-' + l.kind + '">' + l.text + '</div>';
+    if (el.dataset.bag !== undefined) {
+      // what changes if you put this on
+      const before = summary(stats);
+      const after = summary(Loot.computeStats(player.level, { ...player.equip, [b.slot]: item }));
+      const diffs = after.map(([k, v, u], i) => {
+        const dv = Math.round((v - before[i][1]) * 10) / 10;
+        if (!dv) return '';
+        const good = k === 'Damage taken' ? dv < 0 : dv > 0;
+        return '<div class="' + (good ? 'up' : 'down') + '">' + (dv > 0 ? '+' : '') + dv + u + ' ' + k.toLowerCase() + '</div>';
+      }).join('');
+      html += '<div class="cmp">If equipped:' + (diffs || '<div>no change</div>') + '</div>';
+      html += '<div class="thint">Click: equip · Right-click: salvage for ' + salvageValue(item) + ' stardust</div>';
+    } else {
+      html += '<div class="thint">Click: take off</div>';
+    }
+    tipEl.innerHTML = html;
+    tipEl.style.display = 'block';
+    tipEl.style.left = Math.min(x + 16, window.innerWidth - tipEl.offsetWidth - 8) + 'px';
+    tipEl.style.top = Math.min(y + 12, window.innerHeight - tipEl.offsetHeight - 8) + 'px';
+  }
+  const salvageValue = item => Math.round(Loot.RARITIES[item.rarity].salvage * (1 + item.ilvl * 0.2));
+  function toggleInventory(open = invEl.style.display !== 'block') {
+    invEl.style.display = open ? 'block' : 'none';
+    tipEl.style.display = 'none';
+    renderInventory();
+  }
+  invEl.addEventListener('contextmenu', e => e.preventDefault());
+  invEl.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    const el = e.target.closest('.cell');
+    if (!el) return;
+    if (el.dataset.bag !== undefined) {
+      const i = +el.dataset.bag;
+      const item = player.bag[i];
+      if (!item) return;
+      if (e.button === 2) {
+        if (item.rarity >= 3 && salvageArmed !== item.uid) {
+          salvageArmed = item.uid;
+          toast('Right-click again to salvage ' + item.name, 2.5);
+          return;
+        }
+        player.stardust += salvageValue(item);
+        player.bag[i] = null;
+        salvageArmed = null;
+      } else {
+        const slot = Loot.BASES[item.base].slot;
+        player.bag[i] = player.equip[slot] || null;   // swap with what was worn
+        player.equip[slot] = item;
+      }
+    } else if (el.dataset.equip && e.button === 0) {
+      const slot = el.dataset.equip;
+      const free = player.bag.indexOf(null);
+      if (!player.equip[slot] || free < 0) return;
+      player.bag[free] = player.equip[slot];
+      delete player.equip[slot];
+    }
+    refreshStats();
+    showTip(el, e.clientX, e.clientY);
+  });
+  invEl.addEventListener('pointermove', (e) => {
+    const el = e.target.closest('.cell');
+    if (el) showTip(el, e.clientX, e.clientY);
+    else tipEl.style.display = 'none';
+  });
+  invEl.addEventListener('pointerleave', () => { tipEl.style.display = 'none'; });
+  document.getElementById('bagBtn').addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    toggleInventory();
+  });
+
   // ---------- combat ----------
   let hitStopUntil = 0;
   let lastCombat = -99;
@@ -1919,16 +2215,24 @@ function start() {
     if (e.attack && e.attack.tele) e.attack.tele.remove();
     e.attack = null;
   }
-  function damageEnemy(e, amount) {
-    if (!alive(e)) return;
+  // every hero hit goes through here: skill base damage + flat gear damage, times level/gear %, maybe a crit
+  function heroHit(e, base, mult = 1) {
+    const crit = Math.random() < stats.crit;
+    const amount = Math.round((base + stats.damage) * mult * stats.dmgMult * (crit ? 1.75 : 1));
+    const landed = damageEnemy(e, amount, crit);
+    if (landed && stats.lifeOnHit) hero.hp = Math.min(stats.maxHp, hero.hp + stats.lifeOnHit);
+    return landed;
+  }
+  function damageEnemy(e, amount, crit = false) {
+    if (!alive(e)) return false;
     const p = e.root.position;
     if (e.state === 'evade' || e.state === 'reset') {
       damageNumber(p.x, p.y + e.hitY + 0.4, p.z, 'Evade', '#9a968a');
-      return;
+      return false;
     }
     e.hp -= amount;
     e.pulse = 1;
-    damageNumber(p.x, p.y + e.hitY + 0.5, p.z, amount, '#f1e3b5', e.type === 'boss');
+    damageNumber(p.x, p.y + e.hitY + 0.5, p.z, crit ? amount + '!' : amount, crit ? '#ffd257' : '#f1e3b5', crit || e.type === 'boss');
     burst(p.x, p.y + e.hitY, p.z, 10, e.type === 'wisp' ? WISP_COL : ASH, { speed: 3, life: 0.35, size: 0.16 });
     if (e.type === 'boss') {
       if (e.state === 'sleep' || e.state === 'idle') wakeBoss();
@@ -1943,6 +2247,7 @@ function start() {
       }
     }
     if (e.hp <= 0) kill(e);
+    return true;
   }
   function kill(e) {
     const p = e.root.position;
@@ -1953,6 +2258,19 @@ function start() {
       e.stateAt = clock.elapsedTime;
       return;
     }
+    // rewards: xp, stardust, maybe an item (champions: two, Glimmering or better)
+    const champ = e.champion ? REWARD.champion.xp : 1;
+    gainXp(REWARD.xp[e.type] * champ, p);
+    const [lo, hi] = REWARD.dust[e.type];
+    dropDust(p.x, p.z, (lo + Math.floor(Math.random() * (hi - lo + 1))) * champ);
+    const ilvl = e.level + (e.champion ? 1 : 0);
+    if (e.champion) {
+      dropItem(p.x, p.z, ilvl, 1);
+      dropItem(p.x, p.z, ilvl, 1);
+    } else if (Math.random() < REWARD.dropChance[e.type] * (1 + stats.luckPct / 200)) {
+      dropItem(p.x, p.z, ilvl, 0);
+    }
+    if (stats.powers.has('gravewalker')) cooldowns.e = 0;
     e.state = 'dead';
     e.deadUntil = clock.elapsedTime + (e.pack === 'boss' ? Infinity : ENEMY[e.type].respawn);
     e.root.visible = false;
@@ -1967,6 +2285,7 @@ function start() {
   }
   function damageHero(amount) {
     if (hero.dead || (hero.dodge && hero.dodge.until > clock.elapsedTime)) return false;
+    amount = Math.max(1, Math.round(amount * (1 - stats.reduction)));   // armor
     hero.hp -= amount;
     lastCombat = clock.elapsedTime;
     const p = hero.holder.position;
@@ -1980,7 +2299,7 @@ function start() {
       toast('You fall... and wake by the last fire you rested at.', 2.5);
       setTimeout(() => {
         hero.dead = false;
-        hero.hp = HERO.maxHp;
+        hero.hp = stats.maxHp;
         // past the gate you wake just inside it; before that, at Lumen's campfire
         if (quest.stage >= 3) hero.holder.position.set(GATE.x, 0, GATE.z - 3);
         else hero.holder.position.set(START.x, 0, START.z);
@@ -1999,7 +2318,8 @@ function start() {
     const angle = Math.atan2(aim.x - p.x, aim.z - p.z);
     hero.holder.rotation.y = angle;
     hero.target = null;
-    cooldowns[key] = now + skill.cooldown;
+    cdSpan[key] = skill.cooldown * stats.cdMult;
+    cooldowns[key] = now + cdSpan[key];
     hero.lockUntil = now + skill.lock;
     const dirX = Math.sin(angle);
     const dirZ = Math.cos(angle);
@@ -2007,13 +2327,19 @@ function start() {
       // the blow lands at the end of the windup (see updateSlash), not on the key press
       hero.slash = { start: now, dirX, dirZ, hit: false };
     } else if (key === 'w') {
-      const mesh = new THREE.Mesh(boltGeo, boltMat);
-      mesh.position.set(p.x + dirX * 0.6, 1.2, p.z + dirZ * 0.6);
-      scene.add(mesh);
-      bolts.push({ mesh, vx: dirX * skill.speed, vz: dirZ * skill.speed, travelled: 0 });
-      flashLight(mesh.position.x, 1.3, mesh.position.z, 0x9fc4ff, 3, 0.15);
+      // Shattered Sky: three bolts in a fan
+      const spread = stats.powers.has('shatteredSky') ? [-0.22, 0, 0.22] : [0];
+      for (const off of spread) {
+        const bx = Math.sin(angle + off);
+        const bz = Math.cos(angle + off);
+        const mesh = new THREE.Mesh(boltGeo, boltMat);
+        mesh.position.set(p.x + bx * 0.6, 1.2, p.z + bz * 0.6);
+        scene.add(mesh);
+        bolts.push({ mesh, vx: bx * skill.speed, vz: bz * skill.speed, travelled: 0 });
+      }
+      flashLight(p.x + dirX * 0.6, 1.3, p.z + dirZ * 0.6, 0x9fc4ff, 3, 0.15);
     } else if (key === 'e') {
-      hero.dodge = { vx: dirX * skill.distance / skill.lock, vz: dirZ * skill.distance / skill.lock, until: now + skill.lock };
+      hero.dodge = { vx: dirX * skill.distance / skill.lock, vz: dirZ * skill.distance / skill.lock, until: now + skill.lock, burned: new Set() };
     } else if (key === 'r') {
       ringFx(p.x, p.z, skill.radius, [1.2, 2.4, 4]);
       for (let i = 0; i < 70; i++) {
@@ -2024,27 +2350,37 @@ function start() {
       }
       flashLight(p.x, 1.5, p.z, 0x7fb4ff, 6, 0.35);
       cam.shake = Math.max(cam.shake, 0.1);
+      let hits = 0;
       for (const e of enemies) {
         if (alive(e) && Math.hypot(e.root.position.x - p.x, e.root.position.z - p.z) < skill.radius + e.hitR) {
-          damageEnemy(e, skill.damage + Math.round(Math.random() * 3));
+          if (heroHit(e, skill.damage + Math.round(Math.random() * 3))) hits++;
         }
+      }
+      // Ember Heart: the nova feeds on what it burns
+      if (hits && stats.powers.has('emberHeart')) {
+        const heal = Math.round(stats.maxHp * 0.05 * hits);
+        hero.hp = Math.min(stats.maxHp, hero.hp + heal);
+        damageNumber(p.x, 2.3, p.z, '+' + heal, '#8fe08a');
       }
     }
     return true;
   }
 
   // the slash connects: everything in a wide arc in front takes the hit, and orbs in the arc are cut out of the air
-  function slashHit(s) {
+  const echoes = [];   // Twin Moon: ghost slashes waiting to land
+  function slashHit(s, mult = 1) {
     const skill = SKILLS.q;
     const p = hero.holder.position;
     let hits = 0;
+    if (mult === 1 && stats.powers.has('twinMoon')) echoes.push({ at: clock.elapsedTime + 0.2, s });
+    if (mult < 1) arcFx(p.x, p.z, Math.atan2(s.dirX, s.dirZ), [1.0, 1.5, 3.2], 0.8, skill.range);
     for (const e of enemies) {
       if (!alive(e)) continue;
       const ex = e.root.position.x - p.x;
       const ez = e.root.position.z - p.z;
       const d = Math.hypot(ex, ez);
       if (d < skill.range + e.hitR && (ex * s.dirX + ez * s.dirZ) / (d || 1) > -0.1) {
-        damageEnemy(e, skill.damage + Math.round(Math.random() * 6));
+        heroHit(e, skill.damage + Math.round(Math.random() * 6), mult);
         const hx = p.x + ex / (d || 1) * Math.min(d, 1.4);
         const hz = p.z + ez / (d || 1) * Math.min(d, 1.4);
         burst(hx, 1.1, hz, 8, [1.6, 1.4, 1.0], { speed: 4, life: 0.25, size: 0.09, gravity: -8 });
@@ -2200,6 +2536,11 @@ function start() {
     pos.x = THREE.MathUtils.clamp(pos.x, BOUNDS.minX, BOUNDS.maxX);
     pos.z = THREE.MathUtils.clamp(pos.z, BOUNDS.minZ, BOUNDS.maxZ);
   }
+  // a click inside a rock, wall or past the map edge walks to the nearest spot the hero can actually stand on
+  function walkable(p) {
+    pushOut(p, 0.4);
+    return p;
+  }
   function turnTowards(obj, angle, dt, rate = 14) {
     let diff = angle - obj.rotation.y;
     diff = Math.atan2(Math.sin(diff), Math.cos(diff));
@@ -2304,7 +2645,7 @@ function start() {
         // respawn only once the hero is far away, never in front of him
         if (now > e.deadUntil && Math.hypot(hp.x - e.home.x, hp.z - e.home.z) > 20) {
           e.state = 'idle';
-          e.hp = e.maxHp;
+          setChampion(e, Math.random() < REWARD.champion.chance);
           g.copy(e.home);
           e.root.visible = true;
           burst(g.x, 1, g.z, 25, e.type === 'wisp' ? WISP_COL : ASH, { speed: 2, life: 0.8, size: 0.2, gravity: 0.5 });
@@ -2620,6 +2961,12 @@ function start() {
       }
       if (t >= 1) {
         boss.state = 'dead';
+        // the Warden's hoard: the first kill always holds a Radiant, plus three Glimmering-or-better and a pile of stardust
+        gainXp(REWARD.xp.boss, g);
+        dropDust(g.x, g.z, 40);
+        if (!boss.looted) dropItem(g.x, g.z, REWARD.bossLevel, 3);
+        boss.looted = true;
+        for (let i = 0; i < 3; i++) dropItem(g.x, g.z, REWARD.bossLevel, 1);
         bossBar.style.display = 'none';
         boss.core.visible = false;
         burst(g.x, 2.5, g.z, 120, STAR, { speed: 8, life: 1.4, size: 0.35, gravity: 0, up: 1.5 });
@@ -2663,6 +3010,8 @@ function start() {
   let lastFirefly = 0;
   let lastGuide = 0;
   const trackerObj = document.querySelector('#tracker .obj');
+  const xpFill = document.querySelector('#xpbar .fill');
+  const xpLvl = document.getElementById('lvl');
   const lookTarget = new THREE.Vector3();
   const cineV = new THREE.Vector3();
 
@@ -2676,15 +3025,27 @@ function start() {
     if (!hero.dead && !dialog) {
       if (buffered && now - buffered.at > 0.25) buffered = null;
       if (buffered && useSkill(buffered.key)) buffered = null;
+      while (echoes.length && echoes[0].at <= now) slashHit(echoes.shift().s, 0.5);
       if (mouseHeld && hero.lockUntil <= now) {
         const p = cursorGround();
-        if (p) hero.target = p;
+        if (p) hero.target = walkable(p);
       }
+      let walkFrom = null;   // set when the hero tries to walk this frame, to measure how far he really got
       if (hero.dodge && hero.dodge.until > now) {
         hp.x += hero.dodge.vx * dt;
         hp.z += hero.dodge.vz * dt;
         emit({ x: hp.x, y: 0.4 + Math.random() * 0.8, z: hp.z, vx: (Math.random() - 0.5), vy: 0.3, vz: (Math.random() - 0.5),
           life: 0.4, size: 0.3, color: [0.5, 0.9, 1.3], drag: 2 });
+        // Comet's Wake: everything the dash passes through burns, once per dash
+        if (stats.powers.has('cometWake')) {
+          emit({ x: hp.x, y: 0.2, z: hp.z, vx: 0, vy: 1.2, vz: 0, life: 0.6, size: 0.5, grow: -0.6, color: FIRE, drag: 1 });
+          for (const e of enemies) {
+            if (alive(e) && !hero.dodge.burned.has(e) && Math.hypot(e.root.position.x - hp.x, e.root.position.z - hp.z) < 1.2 + e.hitR) {
+              hero.dodge.burned.add(e);
+              heroHit(e, 18);
+            }
+          }
+        }
         moving = true;
       } else if (hero.target && hero.lockUntil <= now) {
         const dx = hero.target.x - hp.x;
@@ -2693,7 +3054,8 @@ function start() {
         if (d < 0.12) {
           hero.target = null;
         } else {
-          const step = Math.min(d, HERO.speed * dt);
+          const step = Math.min(d, HERO.speed * stats.speedMult * dt);
+          walkFrom = { x: hp.x, z: hp.z, dirX: dx / d, dirZ: dz / d, step };
           hp.x += (dx / d) * step;
           hp.z += (dz / d) * step;
           turnTowards(hero.holder, Math.atan2(dx, dz), dt);
@@ -2701,9 +3063,21 @@ function start() {
         }
       }
       pushOut(hp, 0.4);
+      // blocked by a wall, a tree or the edge of the map: stop instead of running in place, like most ARPGs.
+      // Sliding along an obstacle still counts as progress; only a dead stop for a moment ends the walk.
+      if (walkFrom) {
+        const gained = (hp.x - walkFrom.x) * walkFrom.dirX + (hp.z - walkFrom.z) * walkFrom.dirZ;
+        hero.stuckFor = gained < walkFrom.step * 0.25 ? hero.stuckFor + dt : 0;
+        if (hero.stuckFor > 0.12) {
+          moving = false;
+          if (!mouseHeld) hero.target = null;   // holding the button: keep facing the cursor, but stand still
+        }
+      } else {
+        hero.stuckFor = 0;
+      }
       // WoW-style: barely any healing mid-fight, quick recovery once nothing is after you
       const resting = now - lastCombat > HERO.restDelay;
-      hero.hp = Math.min(HERO.maxHp, hero.hp + (resting ? HERO.regenRest : HERO.regenCombat) * dt);
+      hero.hp = Math.min(stats.maxHp, hero.hp + ((resting ? HERO.regenRest : HERO.regenCombat) + stats.regen) * dt);
       if (hero.wantTalk && Math.hypot(hp.x - LUMEN_POS.x, hp.z - LUMEN_POS.z) < 2.4) {
         hero.wantTalk = false;
         talkToLumen();
@@ -2721,6 +3095,7 @@ function start() {
     promptEl.style.display = !dialog && !hero.dead && ld < 3.2 ? 'block' : 'none';
 
     updateEnemies(dt, now, hp);
+    updateLoot(dt, now, hp);
 
     // star fragments: spin, bob, and fly into your hands when you walk over them
     for (const f of fragments) {
@@ -2735,6 +3110,7 @@ function start() {
         f.taken = true;
         f.group.visible = false;
         quest.fragments++;
+        gainXp(REWARD.xp.fragment, f.group.position);
         burst(f.group.position.x, 1, f.group.position.z, 40, STAR, { speed: 4, life: 0.8, size: 0.24, gravity: 0, up: 1.5 });
         flashLight(f.group.position.x, 1.2, f.group.position.z, 0x9fc4ff, 6, 0.5);
         if (quest.fragments >= 3 && quest.stage < 2) {
@@ -2750,6 +3126,7 @@ function start() {
     if (!gate.opening && Math.hypot(hp.x - GATE.x, hp.z - (GATE.z + 1.5)) < 3.2 && !hero.dead) {
       if (quest.stage === 2) {
         gate.opening = true;
+        gainXp(REWARD.xp.gate, hp);
         gate.start = now;
         quest.stage = 3;
         hero.target = null;
@@ -2848,7 +3225,7 @@ function start() {
       let hit = b.travelled > SKILLS.w.range || obstacles.some(ob => Math.abs(ob.x - bp.x) < ob.r && Math.hypot(ob.x - bp.x, ob.z - bp.z) < ob.r);
       for (const e of enemies) {
         if (!hit && alive(e) && Math.hypot(e.root.position.x - bp.x, e.root.position.z - bp.z) < 0.4 + e.hitR) {
-          damageEnemy(e, SKILLS.w.damage + Math.round(Math.random() * 6));
+          heroHit(e, SKILLS.w.damage + Math.round(Math.random() * 6));
           hit = true;
         }
       }
@@ -2953,11 +3330,13 @@ function start() {
     moon.target.position.set(hp.x, 0, hp.z);
 
     // HUD
-    document.getElementById('lifeFill').style.height = (hero.hp / HERO.maxHp) * 100 + '%';
-    document.querySelectorAll('.slot').forEach((el) => {
+    document.getElementById('lifeFill').style.height = (hero.hp / stats.maxHp) * 100 + '%';
+    document.querySelectorAll('.slot[data-skill]').forEach((el) => {
       const k = el.dataset.skill;
-      el.querySelector('.cd').style.height = (Math.max(0, cooldowns[k] - now) / SKILLS[k].cooldown) * 100 + '%';
+      el.querySelector('.cd').style.height = (Math.max(0, cooldowns[k] - now) / cdSpan[k]) * 100 + '%';
     });
+    xpFill.style.width = (player.level >= Loot.MAX_LEVEL ? 100 : player.xp / Loot.xpToNext(player.level) * 100) + '%';
+    xpLvl.textContent = player.level;
   }
 
   // every light also lights layer 1, where the hero lives
@@ -3025,7 +3404,7 @@ function start() {
   }
   window.addEventListener('resize', onResize);
 
-  window.proto = { hero, enemies, boss, quest, useSkill, pointer, camera, setPreset, setLook, setQuality, renderer, obstacles,
+  window.proto = { hero, enemies, boss, quest, player, stats: () => stats, gainXp, dropItem, toggleInventory, refreshStats, useSkill, pointer, camera, setPreset, setLook, setQuality, renderer, obstacles,
     talk: talkToLumen, advance: () => dialog && advanceDialog(), cam, now: () => clock.elapsedTime,
     sizes: () => Object.fromEntries(MODEL_IDS.map(id => [id, modelSize(id).size.toArray().map(v => +v.toFixed(2))])),
     moveTo: (x, z) => { hero.target = new THREE.Vector3(x, 0, z); },

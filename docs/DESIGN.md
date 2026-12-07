@@ -99,6 +99,50 @@ Goal: subclasses that feel unique, not like WoW or PoE classes.
 - Targets: normal enemy dies in 2 hits; a 3-4 enemy pack in about 5-8 s; the boss in about 2-3 minutes.
 - Open question for Dan after playing: is the slash too slow, and do packs feel fast enough?
 
+### Loot, levels and inventory (phase 2 start, 12/07)
+Code: `proto3d-real/loot.js` (pure data and dice, no 3D) + the loot/inventory sections of `main.js`.
+- **Levels:** XP from kills (wisp 15, hollow 20, Warden 350), fragments (30) and the gate (50). Curve 50 -> 90 -> 136 -> ...
+  so the First Star ends around level 5-6. Each level: +6% damage, +12 life, full heal, gold burst + "LEVEL N" title. XP bar above the skills.
+- **Rarity tiers (star-themed):** Dull (white) 64%, Glimmering (blue) 27%, Bright (gold) 7.7%, Radiant (orange) 1.2%,
+  Celestial (violet) 0.16%. Beams on the ground in the rarity color; Radiant/Celestial drops flash, shake and announce themselves.
+- **Luck:** a Luck stat on gear multiplies every tier above Dull (and normal drop chance a little).
+  **Bad-luck protection ("Fortune building"):** each drop that is not Bright+ adds 8% to the next one's odds; resets on Bright.
+  Shown on the stat sheet so the player sees luck building.
+- **Starstruck champions:** 12% of enemies spawn gold-lit, bigger, 2.5x life, 3x XP, always drop 2 Glimmering+ items.
+- **Warden hoard:** first kill always drops a Radiant, plus 3 Glimmering+ and 40 stardust.
+- **Items:** 7 slots (weapon, helm, chest, gloves, boots, amulet, ring), 15 bases with a fixed implicit stat, 10 random affixes
+  (damage, % damage, life, armor, move speed, cooldowns, crit, life per hit, regen, luck). Item level = area level, so the far
+  side of the map drops better gear.
+- **Powers (Radiant/Celestial only): rule changes, not bigger numbers.** Twin Moon (slash echoes for half damage),
+  Shattered Sky (Starbolt splits in 3), Comet's Wake (dash burns what it passes), Ember Heart (Nova heals per enemy hit),
+  Gravewalker (kills reset Dash), Lantern of Fortune (+50% luck). This is the chase-item layer; more powers per boss later.
+- **Inventory (I):** paper doll + 24-slot bag + stat sheet. Hover = tooltip with "if equipped" green/red comparison;
+  click = equip/swap; right-click = salvage into **stardust** (Radiant+ needs a second right-click). Walk over loot to pick it up;
+  click a ground label to walk to it. Labels stack so they never overlap.
+- **Stardust** = the future crafting currency (reroll / upgrade / add a stat), not spendable yet. Vendor comes next.
+- Walking into a wall or the map edge now stops the hero instead of running in place; clicking inside a rock walks to its edge.
+
+### Saving: options to discuss (not built yet)
+How big a save is (items are stored compactly: base, rarity, item level, affix ids + values):
+- One character: ~7 KB now (31 items + quest flags); ~25 KB with a 100-slot stash later; about a third of that compressed.
+- 3 characters per player, worst case ~75 KB. 1,000 players ~75 MB; 10,000 ~750 MB; 100,000 ~7.5 GB.
+
+| Option | Cost | Good | Bad |
+|---|---|---|---|
+| A. Browser storage (localStorage) | Free, no server | Instant, works offline, ~5 MB per site (room for ~100+ characters) | Lives in one browser on one device; clearing browser data deletes it; easy to edit (fine single-player) |
+| A+. Same + "export save code" | Free | Copy a text code to back up or move to another PC | Manual |
+| B. Free cloud database (Supabase / Firebase free tiers) | Free up to limits (roughly 0.5-1 GB storage; daily write caps) | Login, any device, survives cleared browsers | Accounts, privacy and security work; free tiers have caps (and Supabase pauses idle projects); past a few thousand active players it costs money |
+| C. Real game server (co-op, trading, shared world) | Monthly hosting, always on | Concurrent players, trading, anti-cheat | Big rewrite: the server must own loot and combat, or trading gets cheated; ongoing cost and upkeep |
+
+- **Concurrent players change everything:** single-player can trust the browser; the moment players trade or share a world,
+  the server has to roll the loot and check the fights. That decision should be made before chapter 1 grows big.
+- **One account on two devices:** needs a version number on every save so an old device can't overwrite newer progress.
+- **Recommendation:** build A + A+ now (versioned save format, autosave, export code). Keep game rules in pure modules
+  (like `loot.js`) so they could run on a server later. Add B only if the game gets shared. Avoid C unless real-time co-op becomes
+  a core goal; cheaper social features (leaderboards, sharing a build code) give some of the fun without a server.
+- Open questions for Dan: single-player forever, or co-op/trading someday? Is losing a save to "cleared browser data" acceptable
+  with an export code as backup? Should death cost something (stardust, durability) or stay free?
+
 ## The gameplay loop (strategic plan)
 
 ### One base loop, four flavors
@@ -173,4 +217,7 @@ Every class shares the same skeleton; each class changes what fighting, loot and
   bigger hits, so packs still die fast. Dan's first boss sketch (horned, spiked mask; huge forearms) became the Hollow Warden.
 - 2026-12-06: Dan may draw bosses as cutout parts (about 14-22 pieces per view, front + side) rigged in code; see the
   boss section above. Not decided yet whether he will draw them.
-- Next up (agreed): Diablo-style gear and rarity loot for the Vanguard (phase 2 of the roadmap).
+- 2026-12-07: Phone controls tried and reverted (PC-first). Clicking an NPC or the Talk prompt talks.
+- 2026-12-07: Phase 2 started: levels, 5 star-themed rarities, luck + visible bad-luck protection, Starstruck champions,
+  item powers as chase items, inventory with comparison tooltips, stardust from salvage. Saving: options written up, not built.
+- Next up: Dan plays the loot loop; then the saving decision, a vendor/crafting use for stardust, and a skill-tree or learned-skills plan.

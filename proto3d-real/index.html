@@ -2,17 +2,13 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Four-StaRPG The First Star</title>
   <style>
     html, body {
       margin: 0;
       height: 100%;
       overflow: hidden;
-      overscroll-behavior: none;
-      touch-action: none;
-      -webkit-touch-callout: none;
-      -webkit-user-select: none;
       background: #05060c;
       color: #e6e2d6;
       font-family: Georgia, "Times New Roman", serif;
@@ -21,23 +17,10 @@
     canvas {
       display: block;
     }
-    #menuBtn {
+    #panel {
       position: absolute;
       top: 12px;
       left: 12px;
-      padding: 6px 12px;
-      background: rgba(8, 9, 16, 0.8);
-      border: 1px solid #4a4436;
-      color: #d9c79b;
-      font: 13px Georgia, serif;
-      cursor: pointer;
-    }
-    #panel {
-      position: absolute;
-      top: 50px;
-      left: 12px;
-      max-height: calc(100vh - 170px);
-      overflow-y: auto;
       max-width: min(400px, calc(100vw - 48px));
       padding: 10px 14px;
       background: rgba(8, 9, 16, 0.72);
@@ -150,18 +133,6 @@
       justify-content: center;
       font-size: 13px;
       color: #d9c79b;
-      cursor: pointer;
-    }
-    /* phones: bigger thumb targets */
-    @media (pointer: coarse) {
-      .slot {
-        width: 58px;
-        height: 58px;
-      }
-      #prompt {
-        font-size: 16px;
-        padding: 8px 16px;
-      }
     }
     .slot .key {
       position: absolute;
@@ -206,7 +177,182 @@
       color: #8a8678;
       text-align: right;
     }
+    /* level + xp bar, sits on top of the skill bar */
+    #xpbar {
+      position: absolute;
+      left: 50%;
+      bottom: 88px;
+      transform: translateX(-50%);
+      width: min(330px, calc(100vw - 32px));
+      height: 6px;
+      background: rgba(10, 10, 18, 0.85);
+      border: 1px solid #4a4436;
+      pointer-events: none;
+    }
+    #xpbar .fill {
+      height: 100%;
+      width: 0;
+      background: linear-gradient(90deg, #6d5bd0, #b9a8ff);
+      transition: width 0.3s;
+    }
+    #lvl {
+      position: absolute;
+      left: -30px;
+      top: -8px;
+      width: 22px;
+      height: 22px;
+      line-height: 22px;
+      text-align: center;
+      font-size: 12px;
+      color: #e8ddb8;
+      background: #14121c;
+      border: 1px solid #8a7a4e;
+      border-radius: 50%;
+    }
+    /* item names on the ground: colored by rarity, click to walk over and pick up */
+    #labels {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      overflow: hidden;
+    }
+    .loot {
+      position: absolute;
+      transform: translate(-50%, -100%);
+      padding: 1px 7px;
+      font-size: 12px;
+      white-space: nowrap;
+      background: rgba(6, 6, 12, 0.82);
+      border: 1px solid;
+      pointer-events: auto;
+      cursor: pointer;
+    }
+    .loot.r0 { border-color: #3d3a34 !important; font-size: 11px; }
+    .loot.r3, .loot.r4 { font-size: 14px; font-weight: bold; box-shadow: 0 0 10px currentColor; }
+    /* inventory */
+    #inv {
+      position: absolute;
+      right: 14px;
+      top: 70px;
+      width: min(560px, calc(100vw - 28px));
+      max-height: calc(100vh - 140px);
+      overflow-y: auto;
+      box-sizing: border-box;
+      padding: 10px 14px 12px;
+      background: rgba(8, 9, 16, 0.94);
+      border: 1px solid #6a5f45;
+      display: none;
+      font-size: 13px;
+    }
+    #inv .ihead {
+      display: flex;
+      justify-content: space-between;
+      color: #d9c79b;
+      letter-spacing: 1px;
+      margin-bottom: 8px;
+    }
+    #inv .ihead span {
+      color: #8a8678;
+      font-size: 11px;
+      letter-spacing: 0;
+    }
+    #inv .cols {
+      display: flex;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    #inv .left {
+      flex: 1 1 220px;
+    }
+    #bag {
+      flex: 0 0 auto;
+      display: grid;
+      grid-template-columns: repeat(6, 40px);
+      gap: 4px;
+      align-content: start;
+    }
+    .cell {
+      width: 40px;
+      height: 40px;
+      box-sizing: border-box;
+      border: 1px solid #3a372f;
+      background: rgba(20, 20, 28, 0.9);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 9px;
+      color: #cfc8b4;
+      cursor: pointer;
+    }
+    .cell.r0 { border-color: #77736a; }
+    .cell.r1 { border-color: #86aaff; background: rgba(40, 60, 120, 0.35); }
+    .cell.r2 { border-color: #f4d35e; background: rgba(110, 90, 20, 0.35); }
+    .cell.r3 { border-color: #ff8b3d; background: rgba(130, 60, 10, 0.45); box-shadow: inset 0 0 8px #ff8b3d; }
+    .cell.r4 { border-color: #e690ff; background: rgba(100, 40, 130, 0.45); box-shadow: inset 0 0 10px #e690ff; }
+    .eqrow {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 3px;
+    }
+    .eqrow .cell {
+      width: 32px;
+      height: 32px;
+      font-size: 8px;
+    }
+    .eqname {
+      font-size: 12px;
+    }
+    #charStats {
+      margin-top: 8px;
+      border-top: 1px solid #3a372f;
+      padding-top: 6px;
+    }
+    #charStats .lvl {
+      color: #e8ddb8;
+      margin-bottom: 3px;
+    }
+    #charStats .lvl span {
+      color: #b9a8ff;
+      font-size: 11px;
+    }
+    #charStats .st {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      color: #a8a292;
+    }
+    #charStats .st b {
+      color: #e6e2d6;
+      font-weight: normal;
+    }
+    #tip {
+      position: fixed;
+      z-index: 20;
+      max-width: 300px;
+      padding: 8px 10px;
+      background: rgba(6, 6, 12, 0.97);
+      border: 1px solid #6a5f45;
+      font-size: 12px;
+      line-height: 1.45;
+      pointer-events: none;
+      display: none;
+    }
+    #tip .tname { font-size: 14px; }
+    #tip .tsub { color: #8a8678; font-size: 11px; margin-bottom: 4px; }
+    #tip .t-implicit { color: #c9c4b6; border-bottom: 1px solid #2e2b26; padding-bottom: 2px; margin-bottom: 2px; }
+    #tip .t-affix { color: #9fb8ff; }
+    #tip .t-power { color: #ff9d57; font-style: italic; margin-top: 4px; }
+    #tip .cmp { margin-top: 6px; color: #8a8678; }
+    #tip .up { color: #7fd67a; }
+    #tip .down { color: #e8735f; }
+    #tip .thint { margin-top: 5px; color: #6d6a60; font-size: 10px; }
+    #bagBtn {
+      align-self: center;
+      font-size: 11px;
+    }
     #prompt {
+      cursor: pointer;
       position: absolute;
       left: 50%;
       bottom: 100px;
@@ -313,11 +459,9 @@
   <div id="loading">Loading scanned models... <span id="loadPct">0%</span></div>
   <div id="overlay"></div>
   <div id="bars"></div>
-  <button id="menuBtn">Menu</button>
   <div id="panel">
     <h1>The First Star &mdash; quest test</h1>
-    <div><b>Click / hold</b> to move &middot; <b>Q</b> slash &middot; <b>W</b> starbolt &middot; <b>E</b> dash &middot; <b>R</b> nova &middot; <b>F</b> talk</div>
-    <div class="small">Phone: tap or hold the ground to move, tap a skill button (it aims where your finger last touched), tap Lumen or "Talk" to talk.</div>
+    <div><b>Click / hold</b> to move &middot; <b>Q</b> slash &middot; <b>W</b> starbolt &middot; <b>E</b> dash &middot; <b>R</b> nova &middot; <b>F</b> talk &middot; <b>I</b> inventory</div>
     <div class="small">Spells aim at the cursor. Wheel: zoom a little &middot; 1 / 2: look &middot; H: hide this panel.
       Enemies only notice you up close, and give up if you lead them far from home. Red shapes on the ground = an attack is coming: get out or dash (E) through it.</div>
     <div>Quality:
@@ -342,14 +486,25 @@
   <div id="bossbar"><div class="name">THE HOLLOW WARDEN</div><div class="bar"><div class="fill"></div></div></div>
   <div id="title"><div class="big"></div><div class="sub"></div></div>
   <div id="toast"></div>
-  <div id="prompt">F / tap: Talk</div>
+  <div id="prompt">F / click: Talk</div>
   <div id="dialog"><div class="who"></div><div class="text"></div><div class="hint">Click or press F to continue</div></div>
+  <div id="labels"></div>
+  <div id="xpbar"><div class="fill"></div><div id="lvl">1</div></div>
+  <div id="inv">
+    <div class="ihead">INVENTORY <span>I / Esc: close &middot; click: equip &middot; right-click: salvage</span></div>
+    <div class="cols">
+      <div class="left"><div id="equip"></div><div id="charStats"></div></div>
+      <div id="bag"></div>
+    </div>
+  </div>
+  <div id="tip"></div>
   <div id="hud">
     <div id="life"><div id="lifeFill"></div></div>
     <div class="slot" data-skill="q"><span class="key">Q</span>Slash<div class="cd"></div></div>
     <div class="slot" data-skill="w"><span class="key">W</span>Bolt<div class="cd"></div></div>
     <div class="slot" data-skill="e"><span class="key">E</span>Dash<div class="cd"></div></div>
     <div class="slot" data-skill="r"><span class="key">R</span>Nova<div class="cd"></div></div>
+    <div class="slot" id="bagBtn"><span class="key">I</span>Bag</div>
   </div>
 
   <script type="importmap">
