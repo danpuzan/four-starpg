@@ -34,6 +34,9 @@ Goal: subclasses that feel unique, not like WoW or PoE classes.
   enemy's skill for a short time. Rewards reading enemies and timing (skill expression).
 - **Elemental (name open):** instead of one element (fire mage, lightning mage), you learn every element and
   *fuse* them into attacks with unique effects (e.g. fire + ice = steam cloud, lightning + water = chain shock).
+- **Fortune / Gambler (name open, Dan 12/07):** built on luck. Higher base luck for drops and random events
+  (shrines, champions, crits). Luck *builds up* like the "Fortune building" meter and can be *spent* on abilities
+  that hit harder or roll better effects - bank it for a big moment or spend it often. Fits the star/luck theme.
 - Skills are *learned* in the world somehow (trainers, tomes, quests, shrines, defeating enemies) - not
   auto-granted on level up. Exact method open.
 
