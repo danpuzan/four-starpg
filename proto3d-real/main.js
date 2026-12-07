@@ -13,6 +13,7 @@ import { ShaderPass } from '../lib3d/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from '../lib3d/jsm/postprocessing/UnrealBloomPass.js';
 import { FullScreenQuad } from '../lib3d/jsm/postprocessing/Pass.js';
 import * as Loot from './loot.js';
+import { createSpells, CLASSES } from './spells.js';
 
 const params = new URLSearchParams(location.search);
 const TEST_MODE = params.has('test');   // headless tests: drive frames with timers instead of the screen refresh
@@ -848,6 +849,7 @@ function start() {
       const elbow = joint(0, -0.3, 0, limb(0.045, 0.04, 0.29, darkCloth), vambrace, hand);
       const shoulder = joint(side * 0.25, 0.48, 0, limb(0.055, 0.047, 0.3, darkCloth), elbow);
       shoulder.rotation.z = side * 0.12;
+      if (side === -1) hero.leftHand = hand;   // casters throw their spells from the left hand
       return { shoulder, elbow };
     });
     const swordPivot = new THREE.Group();
@@ -1702,8 +1704,11 @@ function start() {
     if (e.button === 0) mouseHeld = false;
   });
   window.addEventListener('blur', () => { mouseHeld = false; for (const k in keys) keys[k] = false; });
-  const cooldowns = { q: 0, w: 0, e: 0, r: 0 };
-  const cdSpan = { q: 1, w: 1, e: 1, r: 1 };   // the full length of each running cooldown, for the HUD sweep
+  const cooldowns = { q: 0, w: 0, e: 0, r: 0, t: 0, g: 0 };
+  const cdSpan = { q: 1, w: 1, e: 1, r: 1, t: 1, g: 1 };   // the full length of each running cooldown, for the HUD sweep
+  // class test: Vanguard keeps the sword kit; the other classes put their spells on Q W R (T G), Dash stays on E
+  let heroClass = 'vanguard';
+  const classSkill = k => (heroClass !== 'vanguard' && k !== 'e' && CLASSES[heroClass].skills[k]) || null;
   let buffered = null;   // a skill pressed while busy fires the moment the hero is free
   window.addEventListener('keydown', (e) => {
     const k = e.key.toLowerCase();
@@ -1712,7 +1717,7 @@ function start() {
       else if (!hero.dead && Math.hypot(hero.holder.position.x - LUMEN_POS.x, hero.holder.position.z - LUMEN_POS.z) < 3.2) talkToLumen();
     }
     if (dialog) return;
-    if (SKILLS[k] && !e.repeat) buffered = { key: k, at: clock.elapsedTime };
+    if ((SKILLS[k] || classSkill(k)) && !e.repeat) buffered = { key: k, at: clock.elapsedTime };
     if (k === 'i' && !e.repeat) toggleInventory();
     if (k === 'escape') toggleInventory(false);
     if (k === 'h') document.getElementById('panel').style.display = document.getElementById('panel').style.display === 'none' ? '' : 'none';
@@ -2309,7 +2314,9 @@ function start() {
     return true;
   }
   function useSkill(key) {
-    const skill = SKILLS[key];
+    const spell = classSkill(key);
+    const skill = spell || (heroClass === 'vanguard' || key === 'e' ? SKILLS[key] : null);
+    if (!skill) return false;
     const now = clock.elapsedTime;
     if (hero.dead || dialog || cooldowns[key] > now || hero.lockUntil > now) return false;
     const aim = cursorGround();
@@ -2323,6 +2330,11 @@ function start() {
     hero.lockUntil = now + skill.lock;
     const dirX = Math.sin(angle);
     const dirZ = Math.cos(angle);
+    if (spell) {
+      // the spell leaves the hand at the end of the reach (see animateHero), not on the key press
+      hero.cast = { start: now, key, aim, lock: skill.lock, kick: skill.kick || 1, fired: false, recoil: 0 };
+      return true;
+    }
     if (key === 'q') {
       // the blow lands at the end of the windup (see updateSlash), not on the key press
       hero.slash = { start: now, dirX, dirZ, hit: false };
@@ -2499,7 +2511,32 @@ function start() {
     } else {
       updateTrail(now, false);
     }
-    const kk = s ? 1 : k;   // the swing is keyed exactly; idle poses blend
+    const c = hero.cast;
+    if (c && !s) {
+      // spellcasting: the left hand reaches toward the target, the spell leaves it, and the body rocks back
+      // from the release (recoil); then the arm settles back to rest
+      const t = now - c.start;
+      const REACH = 0.12;
+      if (!c.fired && t >= REACH) {
+        c.fired = true;
+        c.recoil = 1;
+        spells.cast(heroClass, c.key, c.aim);
+      }
+      c.recoil = Math.max(0, c.recoil - dt * 3.5);
+      const kick = c.recoil * c.kick;
+      const f = ease(t / REACH) * (1 - ease((t - c.lock - 0.05) / 0.25));
+      const castPose = { lx: -1.5 - kick * 0.4, lz: -0.1, le: -0.1 - kick * 0.35, rx: -0.45, rz: 0.35, re: -0.9, sx: rest.sx, sz: 0 };
+      pose = Object.fromEntries(Object.keys(rest).map(key => [key, lerp(rest[key], castPose[key], f)]));
+      torsoY = lerp(torsoY, -0.45, f);   // the left shoulder leads
+      torsoX = lerp(torsoX, -0.18 * kick, f);
+      if (kick > 0.05) {
+        const hp = hero.holder.position;
+        hp.x -= Math.sin(hero.holder.rotation.y) * kick * 1.4 * dt;
+        hp.z -= Math.cos(hero.holder.rotation.y) * kick * 1.4 * dt;
+      }
+      if (t > c.lock + 0.35) hero.cast = null;
+    }
+    const kk = s || c ? 1 : k;   // the swing and the cast are keyed exactly; idle poses blend
     const [la, ra] = rig.arms;
     la.shoulder.rotation.x = lerp(la.shoulder.rotation.x, pose.lx, kk);
     la.shoulder.rotation.z = lerp(la.shoulder.rotation.z, pose.lz, kk);
@@ -2651,6 +2688,26 @@ function start() {
           burst(g.x, 1, g.z, 25, e.type === 'wisp' ? WISP_COL : ASH, { speed: 2, life: 0.8, size: 0.2, gravity: 0.5 });
         }
         continue;
+      }
+      // spell hits shove the body back (sliding to a stop) and make it reel; a stun holds it in place
+      if (e.kb) {
+        g.x += e.kb.x * dt;
+        g.z += e.kb.z * dt;
+        const f = Math.exp(-dt * 7);
+        e.kb.x *= f;
+        e.kb.z *= f;
+        if (Math.abs(e.kb.x) + Math.abs(e.kb.z) < 0.05) e.kb = null;
+        pushOut(g, 0.45);
+      }
+      e.stagger = Math.max(0, (e.stagger || 0) - dt * 2.2);
+      if (e.body) e.body.rotation.x = (e.type === 'hollow' ? 0.22 : 0) - e.stagger * 0.55;
+      if (e.stunUntil > now) {
+        if (e.body) e.body.rotation.z = (Math.random() - 0.5) * 0.12 * (e.stunShake || 0);   // convulsing
+        continue;
+      }
+      if (e.stunUntil) {
+        e.stunUntil = 0;
+        if (e.body) e.body.rotation.z = 0;
       }
       const dx = hp.x - g.x;
       const dz = hp.z - g.z;
@@ -3271,6 +3328,7 @@ function start() {
 
     updateParticles(dt, gameTime);
     updateFx(dt);
+    spells.update(dt);
     for (let i = numbers.length - 1; i >= 0; i--) {
       const n = numbers[i];
       n.life -= dt;
@@ -3339,6 +3397,102 @@ function start() {
     xpLvl.textContent = player.level;
   }
 
+  // ---------- class spells (spells.js) ----------
+  const centerOf = e => new THREE.Vector3(e.root.position.x, e.root.position.y + (e.type === 'wisp' ? 0 : e.hitY), e.root.position.z);
+  const spells = createSpells({
+    scene, camera, renderer, orbs, walkable,
+    quality: () => quality.particles,
+    castPoint: () => hero.leftHand.getWorldPosition(new THREE.Vector3()),
+    heroPos: () => hero.holder.position,
+    enemiesNear: (p, r) => enemies
+      .filter(e => alive(e) && e.state !== 'sleep' && Math.hypot(e.root.position.x - p.x, e.root.position.z - p.z) < r + e.hitR)
+      .sort((a, b) => Math.hypot(a.root.position.x - p.x, a.root.position.z - p.z) - Math.hypot(b.root.position.x - p.x, b.root.position.z - p.z)),
+    centerOf,
+    bodyOf: e => ({ center: centerOf(e), height: e.type === 'boss' ? 4.4 : e.type === 'wisp' ? 0.5 : 1.7,
+      radius: e.type === 'boss' ? 1.1 : e.type === 'wisp' ? 0.18 : 0.32 }),
+    isAlive: alive,
+    hit: (e, base, mult = 1) => heroHit(e, base, mult),
+    // a shove away from the blast: big enemies barely move, everything reels
+    knock: (e, from, force) => {
+      e.pulse = 1;
+      if (e.type === 'boss') return;
+      const p = e.root.position;
+      const dx = p.x - from.x;
+      const dz = p.z - from.z;
+      const d = Math.hypot(dx, dz) || 1;
+      e.kb = { x: dx / d * force, z: dz / d * force };
+      e.stagger = Math.min(1, (e.stagger || 0) + force * 0.15);
+    },
+    stun: (e, seconds, shake = 0) => {
+      if (e.type === 'boss') return;
+      e.stunUntil = clock.elapsedTime + seconds;
+      e.stunShake = shake;
+      if (e.attack && e.attack.tele) e.attack.tele.remove();
+      e.attack = null;
+    },
+    // briefly swap an enemy's materials (Midas Ray casts it in gold); returns the undo
+    overrideMaterial: (e, mat) => {
+      if (e.type === 'boss') return () => {};
+      const swapped = [];
+      e.root.traverse((o) => {
+        if (o.isMesh) {
+          swapped.push([o, o.material]);
+          o.material = mat;
+        }
+      });
+      return () => swapped.forEach(([o, m]) => { o.material = m; });
+    },
+    shake: v => { cam.shake = Math.max(cam.shake, v); },
+    hitStop: s => { hitStopUntil = Math.max(hitStopUntil, performance.now() + s * 1000); },
+    recoil: v => { if (hero.cast) hero.cast.recoil = Math.max(hero.cast.recoil, v / (hero.cast.kick || 1)); },
+    label: (p, text, color) => damageNumber(p.x, p.y, p.z, text, color),
+    moveHero: (p) => {
+      hero.holder.position.set(p.x, 0, p.z);
+      hero.target = null;
+    },
+    // a copy of the hero's current pose, for Glass Step's mirror decoy
+    heroClone: (mat) => {
+      const g = new THREE.Group();
+      const body = hero.body.clone();
+      body.traverse((o) => {
+        o.layers.set(0);
+        if (o.isMesh) {
+          o.material = mat;
+          o.castShadow = false;
+        }
+      });
+      g.add(body);
+      g.position.copy(hero.holder.position);
+      g.rotation.copy(hero.holder.rotation);
+      scene.add(g);
+      return g;
+    },
+    onLuck: (v) => {
+      luckEl.querySelector('.fill').style.width = v + '%';
+      luckEl.querySelector('.val').textContent = Math.round(v);
+    },
+  });
+  const luckEl = document.getElementById('luck');
+  function setClass(name) {
+    heroClass = name;
+    hero.sword.visible = name === 'vanguard';
+    hero.cast = null;
+    const def = CLASSES[name];
+    const names = name === 'vanguard' ? { q: 'Slash', w: 'Bolt', e: 'Dash', r: 'Nova' } : { e: 'Dash' };
+    if (def.skills) for (const k in def.skills) names[k] = def.skills[k].name;
+    document.querySelectorAll('.slot[data-skill]').forEach((el) => {
+      const k = el.dataset.skill;
+      el.style.display = names[k] ? '' : 'none';
+      el.querySelector('.name').textContent = names[k] || '';
+    });
+    luckEl.style.display = name === 'fortune' ? 'block' : 'none';
+    document.getElementById('classInfo').innerHTML = '<b>' + def.name + ':</b> ' + def.blurb +
+      (def.skills ? '<br>' + Object.entries(def.skills).map(([k, s]) => '<b>' + k.toUpperCase() + '</b> ' + s.name + ' <span class="small">(' + s.mix + ')</span>').join(' &middot; ') : '');
+    document.querySelectorAll('[data-class]').forEach(b => b.classList.toggle('on', b.dataset.class === name));
+  }
+  document.querySelectorAll('[data-class]').forEach(b => b.addEventListener('click', () => setClass(b.dataset.class)));
+  setClass(CLASSES[params.get('class')] ? params.get('class') : 'vanguard');
+
   // every light also lights layer 1, where the hero lives
   scene.traverse((o) => { if (o.isLight) o.layers.enableAll(); });
 
@@ -3404,7 +3558,7 @@ function start() {
   }
   window.addEventListener('resize', onResize);
 
-  window.proto = { hero, enemies, boss, quest, player, stats: () => stats, gainXp, dropItem, toggleInventory, refreshStats, useSkill, pointer, camera, setPreset, setLook, setQuality, renderer, obstacles,
+  window.proto = { hero, enemies, boss, quest, player, setClass, spells, stats: () => stats, gainXp, dropItem, toggleInventory, refreshStats, useSkill, pointer, camera, setPreset, setLook, setQuality, renderer, obstacles,
     talk: talkToLumen, advance: () => dialog && advanceDialog(), cam, now: () => clock.elapsedTime,
     sizes: () => Object.fromEntries(MODEL_IDS.map(id => [id, modelSize(id).size.toArray().map(v => +v.toFixed(2))])),
     moveTo: (x, z) => { hero.target = new THREE.Vector3(x, 0, z); },

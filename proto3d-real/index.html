@@ -178,6 +178,44 @@
       text-align: right;
     }
     /* level + xp bar, sits on top of the skill bar */
+    .slot .name {
+      font-size: 10px;
+      line-height: 1.1;
+      text-align: center;
+      padding: 0 2px;
+    }
+    #classInfo {
+      margin-top: 4px;
+      color: #cfc8b6;
+    }
+    #luck {
+      display: none;
+      position: absolute;
+      left: 50%;
+      bottom: 100px;
+      transform: translateX(-50%);
+      width: min(200px, calc(100vw - 32px));
+      height: 8px;
+      background: rgba(10, 10, 18, 0.85);
+      border: 1px solid #6a5a32;
+      pointer-events: none;
+    }
+    #luck .fill {
+      height: 100%;
+      width: 0;
+      background: linear-gradient(90deg, #7a5a1c, #e2c06a);
+      transition: width 0.25s;
+    }
+    #luck .label {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: -16px;
+      text-align: center;
+      font-size: 11px;
+      letter-spacing: 1px;
+      color: #d9c79b;
+    }
     #xpbar {
       position: absolute;
       left: 50%;
@@ -461,9 +499,16 @@
   <div id="bars"></div>
   <div id="panel">
     <h1>The First Star &mdash; quest test</h1>
-    <div><b>Click / hold</b> to move &middot; <b>Q</b> slash &middot; <b>W</b> starbolt &middot; <b>E</b> dash &middot; <b>R</b> nova &middot; <b>F</b> talk &middot; <b>I</b> inventory</div>
+    <div><b>Click / hold</b> to move &middot; <b>Q W R</b> (T G) class skills &middot; <b>E</b> dash &middot; <b>F</b> talk &middot; <b>I</b> inventory</div>
     <div class="small">Spells aim at the cursor. Wheel: zoom a little &middot; 1 / 2: look &middot; H: hide this panel.
       Enemies only notice you up close, and give up if you lead them far from home. Red shapes on the ground = an attack is coming: get out or dash (E) through it.</div>
+    <div>Class:
+      <button data-class="vanguard">Vanguard</button>
+      <button data-class="elementalist">Elementalist</button>
+      <button data-class="fortune">Fortune</button>
+      <button data-class="mirror">Mirror</button>
+    </div>
+    <div id="classInfo" class="small"></div>
     <div>Quality:
       <button data-quality="low">Low (laptops)</button>
       <button data-quality="medium">Medium</button>
@@ -489,6 +534,7 @@
   <div id="prompt">F / click: Talk</div>
   <div id="dialog"><div class="who"></div><div class="text"></div><div class="hint">Click or press F to continue</div></div>
   <div id="labels"></div>
+  <div id="luck"><div class="fill"></div><div class="label">LUCK <span class="val">0</span></div></div>
   <div id="xpbar"><div class="fill"></div><div id="lvl">1</div></div>
   <div id="inv">
     <div class="ihead">INVENTORY <span>I / Esc: close &middot; click: equip &middot; right-click: salvage</span></div>
@@ -500,10 +546,12 @@
   <div id="tip"></div>
   <div id="hud">
     <div id="life"><div id="lifeFill"></div></div>
-    <div class="slot" data-skill="q"><span class="key">Q</span>Slash<div class="cd"></div></div>
-    <div class="slot" data-skill="w"><span class="key">W</span>Bolt<div class="cd"></div></div>
-    <div class="slot" data-skill="e"><span class="key">E</span>Dash<div class="cd"></div></div>
-    <div class="slot" data-skill="r"><span class="key">R</span>Nova<div class="cd"></div></div>
+    <div class="slot" data-skill="q"><span class="key">Q</span><span class="name">Slash</span><div class="cd"></div></div>
+    <div class="slot" data-skill="w"><span class="key">W</span><span class="name">Bolt</span><div class="cd"></div></div>
+    <div class="slot" data-skill="e"><span class="key">E</span><span class="name">Dash</span><div class="cd"></div></div>
+    <div class="slot" data-skill="r"><span class="key">R</span><span class="name">Nova</span><div class="cd"></div></div>
+    <div class="slot" data-skill="t"><span class="key">T</span><span class="name"></span><div class="cd"></div></div>
+    <div class="slot" data-skill="g"><span class="key">G</span><span class="name"></span><div class="cd"></div></div>
     <div class="slot" id="bagBtn"><span class="key">I</span>Bag</div>
   </div>
 

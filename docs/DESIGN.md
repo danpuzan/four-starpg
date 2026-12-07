@@ -14,8 +14,14 @@ The living design doc. Update it whenever a decision is made, so every work sess
 |---|---|---|---|---|
 | **Vanguard** | Action (button pressing) | In the overworld, real time | Spell choice and timing, dodging, positioning, dash usage | **Playable (v0.2)** |
 | **Brawler** | Fighting game | Separate battle screen | Correct inputs/combos, reading and dodging enemy attacks | Planned |
-| **Duelist** | Card game (early Hearthstone / Yu-Gi-Oh feel) | Separate battle screen | Building the right deck and playing it well | Planned - Dan designs the card game |
-| **Beastbinder** | Monster tamer (Pokemon-like) | Separate battle screen | Catching the right creatures, choosing the right moves | Planned - Dan designs the creatures |
+| **Elementalist** | Action caster | In the overworld, real time | Picking the right element mix for the moment | Spell graphics test (12/07) |
+| **Fortune** | Action caster, gold and luck | In the overworld, real time | Building Luck and choosing when to spend it | Spell graphics test (12/07) |
+| **Mirror** | Action, glass and reflection | In the overworld, real time | Reading enemy attacks; parry/reflect timing | Spell graphics test (12/07) |
+
+**12/07 change (Dan):** the card Duelist and the monster-tamer Beastbinder are scrapped; Elementalist, Fortune and Mirror
+are the choosable classes next to Vanguard. Brawler's place is open (Dan to decide). The overworld-utility and
+separate-battle-screen notes below are from the old four-genre plan. Real spell kits come later; the current spells
+are a graphics test of possible ideas (see "Class spell test" below).
 
 ### Overworld utility per class (brainstorm - nothing decided)
 Each class should also change how you *explore*, not just how you fight:
@@ -125,6 +131,39 @@ Code: `proto3d-real/loot.js` (pure data and dice, no 3D) + the loot/inventory se
 - **Stardust** = the future crafting currency (reroll / upgrade / add a stat), not spendable yet. Vendor comes next.
 - Walking into a wall or the map edge now stops the hero instead of running in place; clicking inside a rock walks to its edge.
 
+### Class spell test (12/07, /proto3d-real/, `spells.js`)
+Pick a class in the panel. E stays Dash for everyone. Everything is code-drawn (particles, light ribbons, a few meshes,
+three shared lights), so it costs nothing and runs on weak graphics cards; Quality Low cuts the particle count.
+- **Elementalist** (two-element fusions): Q Stormbrand (Fire + Lightning: lightning ropes coil and lock the target,
+  it convulses, flames climb off it, arcs jump to the ground). W Glacial Arc (Lightning + Ice: chains through 3, ice
+  spears burst up and hold them). R Eclipse (Light + Shadow: a shadow trails the light, drinks its trail and swells;
+  the light hits first, then the shadow swallows the target in an eclipse and collapses). T Steamburst (Fire + Ice:
+  burning ice spear shatters, bouncing shards, a venting steam cloud). G Solar Lance (Fire + Light: an engraved circle
+  burns in, then a column of sunfire).
+- **Fortune** (gold): Q Gilded Volley (5 spinning coins curve in; Lucky hits), W Midas Ray (charge, then a beam that casts
+  the target in gold and holds it), R Orrery (brass astrolabe rings spin and lock; spends all Luck; Golden Ruin / Starfall /
+  Tarnish, better odds with more Luck). Luck meter above the XP bar.
+- **Mirror**: Q Mirror Ward (7 glass panes form a shield; enemy spells that hit it turn silver and fly back; panes are
+  flung forward when it ends), W Glass Step (blink, leaving a glass copy that shatters), R Prism Lance (beam that splits
+  into refracted beams; stronger after a reflect).
+- Every hit has weight: knockback that slides to a stop, a stagger lean, brief hit-stop on big impacts, camera shake,
+  and the caster rocks back on release. Stuns hold enemies in place (bosses ignore stuns and knockback).
+- **Dan's Mirror idea (later):** parry or slash an enemy's attack/projectile at the right moment and it becomes a stronger
+  version of that move, maybe via class items (mirror sword / mirror shield). Needs a readable parry window: e.g. a ring
+  that closes on the attacker or a flash on the incoming projectile (like Sekiro / Batman Arkham counters), not a
+  button prompt. The Ward already reflects projectiles; a timed parry is the next step.
+
+### Gear changing the character's look (later)
+Like WoW: each equipped item swaps or adds a mesh on the character (helmet, shoulders, chest, weapon). Medium difficulty,
+not hard: it needs a character model built for it (separate parts that share one skeleton) and one model per item look,
+plus color/material variants for rarities. The art is the big cost, not the code. Plan: decide the final art style
+first, then build the hero as swappable parts.
+
+### Balance (later, open)
+Overleveling: common fixes are XP/drop falloff against low-level enemies (WoW grey mobs), level-scaled zones (newer WoW,
+Elden Ring style keeps fixed zones), or a level cap per area. Damage math today: base x level x gear %, armor = armor /
+(armor + 60). A spreadsheet of "time to kill" per area is the usual tool. Decide later; nothing locked.
+
 ### Saving: options to discuss (not built yet)
 How big a save is (items are stored compactly: base, rarity, item level, affix ids + values):
 - One character: ~7 KB now (31 items + quest flags); ~25 KB with a 100-slot stash later; about a third of that compressed.
@@ -226,4 +265,5 @@ Every class shares the same skeleton; each class changes what fighting, loot and
 - 2026-12-07: Online direction: cross-device saves + multiplayer at launch, all on free tiers. Private worlds (Diablo/PoE
   style, invite-only parties of ~1-4), not one shared world. Leaning: Supabase (login + saves) + Cloudflare Durable Objects
   (one object per private world) + nightly backup via GitHub Actions. Not built yet; no export codes.
+- 2026-12-07: Classes are now Vanguard, Elementalist, Fortune, Mirror (Duelist and Beastbinder scrapped; Brawler open). Spell graphics test in spells.js, playable in the quest map.
 - Next up: Dan plays the loot loop; then the saving decision, a vendor/crafting use for stardust, and a skill-tree or learned-skills plan.
