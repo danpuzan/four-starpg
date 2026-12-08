@@ -14,6 +14,7 @@ import { UnrealBloomPass } from '../lib3d/jsm/postprocessing/UnrealBloomPass.js'
 import { FullScreenQuad } from '../lib3d/jsm/postprocessing/Pass.js';
 import * as Loot from './loot.js';
 import { createSpells, CLASSES } from './spells.js';
+import { createInkWarden } from './inkwarden.js';
 
 const params = new URLSearchParams(location.search);
 const TEST_MODE = params.has('test');   // headless tests: drive frames with timers instead of the screen refresh
@@ -2741,6 +2742,17 @@ function start() {
   // ---------- the boss ----------
   // rArm / lArm: 0 = hanging, negative = raised forward (about -3 = overhead); jaw: 1 = wide open
   const pose = { rArm: 0, lArm: 0, armsOut: 0, crouch: 0, lean: 0, kneel: 1, jaw: 0 };
+  // Dan's own ink drawing of the Warden, shown in place of the 3D body (Warden: Ink button, or ?warden=ink).
+  // The hidden 3D rig keeps posing underneath, so hits, effects and the fight work the same either way.
+  const inkWarden = createInkWarden({ scene, boss, camera,
+    radialTexture: new THREE.CanvasTexture(radialCanvas(64, [[0, 'rgba(0,0,0,0.75)'], [1, 'rgba(0,0,0,0)']])) });
+  function setWarden(mode) {
+    inkWarden.visible = mode === 'ink';
+    boss.body.visible = mode !== 'ink';
+    document.querySelectorAll('[data-warden]').forEach(b => b.classList.toggle('on', b.dataset.warden === mode));
+  }
+  document.querySelectorAll('[data-warden]').forEach(b => b.addEventListener('click', () => setWarden(b.dataset.warden)));
+  setWarden(params.get('warden') === 'ink' ? 'ink' : '3d');
   // turn the pose numbers into joint angles. The legs are solved so the feet stay planted: the hips sit
   // exactly as high as the bent legs reach.
   const THIGH = 1.0;
@@ -3043,6 +3055,7 @@ function start() {
     const k = Math.min(1, dt * (boss.attack ? 10 : 4));
     for (const key in pose) pose[key] = THREE.MathUtils.lerp(pose[key], target[key] ?? 0, k);
     poseBoss(now, walking);
+    inkWarden.update(now, walking, pose);
 
     // the stolen starlight in its chest pulses brighter as it fights; in phase 2 the cracks and eyes burn red
     const awake = boss.state !== 'sleep' && boss.state !== 'dead';
@@ -3558,7 +3571,7 @@ function start() {
   }
   window.addEventListener('resize', onResize);
 
-  window.proto = { hero, enemies, boss, quest, player, setClass, spells, stats: () => stats, gainXp, dropItem, toggleInventory, refreshStats, useSkill, pointer, camera, setPreset, setLook, setQuality, renderer, obstacles,
+  window.proto = { inkWarden, hero, enemies, boss, quest, player, setClass, spells, stats: () => stats, gainXp, dropItem, toggleInventory, refreshStats, useSkill, pointer, camera, setPreset, setLook, setQuality, renderer, obstacles,
     talk: talkToLumen, advance: () => dialog && advanceDialog(), cam, now: () => clock.elapsedTime,
     sizes: () => Object.fromEntries(MODEL_IDS.map(id => [id, modelSize(id).size.toArray().map(v => +v.toFixed(2))])),
     moveTo: (x, z) => { hero.target = new THREE.Vector3(x, 0, z); },
