@@ -229,3 +229,39 @@ Reading depth (12/08): items marked **[full]** were read in full; **[summary]** 
 **Worth reading/watching yourself (best return):** Schell, *The Art of Game Design: A Book of Lenses*; Swink, *Game Feel*;
 the Diablo II postmortem (short, linked above); Sid Meier's "Interesting Decisions" talk (free on GDC Vault/YouTube);
 Tim Cain's YouTube channel; Chris Wilson's "Designing Path of Exile to be Played Forever" (GDC 2019).
+
+---
+
+## G. Gap analysis: principles vs Dan's brainstorm (12/08)
+Strength: Strong / Partial / Missing. Opinion column = what to work on.
+
+| # | Principle | What Dan's brainstorm already answers | Strength | What's missing / to improve |
+|---|---|---|---|---|
+| 1 | Know the feeling + player (MDA, Quantic) | Pillars draft; Action + Mastery target | Partial | Dan hasn't confirmed pillars or target player |
+| 2 | 30 seconds of fun / core loop | Weighty slash, spell VFX, recoil, hit-stop; attack heights idea | Partial | Untested; enemies don't yet "ask questions" |
+| 3 | Readability | Attack heights with distinct answers; Mirror parry cue idea | Partial | Telegraph glossary not written |
+| 4 | Interesting decisions | Fortune bank-or-spend Luck; Elementalist fusions; Mirror steals; chips | Partial | Few decisions outside combat; loot mostly "bigger number" |
+| 5 | **Build expression / progression (RPG core)** | Rarities, chips grant spells, "learned in the world" | **Weakest** | No level/stat/tree plan, no power curve, no build archetypes per class |
+| 6 | Economy sources and sinks | Stardust, shards, chips; no-gold-repair idea | Partial | No sinks defined beyond crafting; no numbers |
+| 7 | Story and play agree | Wishes theme; classes = kinds of wishes; bosses = wishes gone wrong | Strong (concept) | Hero's motivation, first dreamer, what the player *does* in the story |
+| 8 | Difficulty curve + balance | Over-leveling worry; per-player scaling; Imbalance parked | Partial | No difficulty curve, no time-to-kill targets |
+| 9 | Onboarding | Nothing yet | Missing | Teach one height at a time in the first rift |
+| 10 | **Endgame / replay** (PoE's core) | 4 classes; more rifts later | **Missing** | Nothing after the story; Imbalance was the only idea and it's parked |
+| 11 | Co-op interaction | Private worlds; personal loot | Partial | Why friends *need* each other: class combos |
+| 12 | Hook / identity | Collapsing star dive, rifts, mixed styles, attack heights | Strong | Pick one sentence and keep it |
+| 13 | Game feel | Hit-stop, shake, recoil, knockback | Strong | Sound (none yet) |
+| 14 | Art cohesion | Rift-style rules; hero constant | Partial | Hero look (pixel vs Hybrid) still undecided |
+| 15 | Scope | MoSCoW, milestones, cut rule | Partial | Not yet agreed by Dan; PoE-sized ambition vs one person |
+
+### Top-down vs bottom-up (method)
+- Story-first top-down is good for the **vision** (theme, pillars, world). Pros don't design action combat that way:
+  Diablo, Hollow Knight and Halo started from a playable core ("find the fun").
+- Recommended: **meet in the middle.** Top-down: theme -> pillars -> world -> rift outlines. Bottom-up: combat
+  prototype -> progression. Story shapes *flavor and structure*; prototypes decide *mechanics*.
+
+### The five big things to complete, in order
+1. **One-page vision lock:** pitch, pillars, target player, hero look. (Top-down; days.)
+2. **Combat core proven:** attack heights, parry/posture, 3 enemies with telegraph glossary. (Bottom-up; M1.)
+3. **Progression spine:** levels or not, stats, chips/sockets, per-class build archetypes, power curve. (Biggest gap.)
+4. **First rift written + built as the template:** dreamer, want/fear, beats, boss, onboarding. (M2.)
+5. **Endgame concept:** what you do after the story (repeatable rifts with modifiers? star-tier maps? seasons?). Needed for PoE ambition; can be decided by M3.
