@@ -16,7 +16,7 @@ import * as Loot from './loot.js';
 import { createSpells, CLASSES } from './spells.js';
 import { createInkWarden } from './inkwarden.js';
 import { inkMaterial, outlineMaterial, inkify } from './inkstyle.js';
-import { createMocapHero } from './mocaphero.js';
+import { createMocapHero, SOLDIER } from './mocaphero.js';
 
 const params = new URLSearchParams(location.search);
 const TEST_MODE = params.has('test');   // headless tests: drive frames with timers instead of the screen refresh
@@ -2478,15 +2478,18 @@ function start() {
   const anim = { phase: 0, speed: 0, accel: 0, px: 0, pz: 0, yaw: 0, init: false, lean: S(), bank: S(), armL: S(), armR: S(),
     headX: S(), look: S(), lookTarget: 0, lookAt: 0, lastFoot: 0 };
   // hero look test: the code-built wanderer, or a skinned mannequin with motion capture (Hero buttons, ?hero=mocap)
-  const mocapHero = createMocapHero({ holder: hero.holder, runSpeed: HERO.speed });
+  const mocapHero = createMocapHero({ holder: hero.holder, runSpeed: HERO.speed, mats: { cloth, darkCloth, leather, plate, steel, eyeMat } });
+  const realHero = createMocapHero({ holder: hero.holder, runSpeed: HERO.speed, url: SOLDIER, dressable: false });
   function setHeroModel(mode) {
-    const mocap = mode === 'mocap';
-    mocapHero.visible = mocap;
+    const mocap = mode === 'mocap' || mode === 'mannequin' || mode === 'real';
+    mocapHero.visible = mode === 'mocap' || mode === 'mannequin';
+    realHero.visible = mode === 'real';
+    if (mocapHero.visible) mocapHero.mode = mode === 'mocap' ? 'dressed' : 'mannequin';
     hero.body.traverse((o) => { if (o.isMesh) o.visible = !mocap; });   // the rig keeps running, unseen
     document.querySelectorAll('[data-hero]').forEach(b => b.classList.toggle('on', b.dataset.hero === mode));
   }
   document.querySelectorAll('[data-hero]').forEach(b => b.addEventListener('click', () => setHeroModel(b.dataset.hero)));
-  setHeroModel(params.get('hero') === 'mocap' ? 'mocap' : 'code');
+  setHeroModel(['mocap', 'mannequin', 'real'].includes(params.get('hero')) ? params.get('hero') : 'code');
   function animateHero(dt, now, moving) {
     const rig = hero.rig;
     const lerp = THREE.MathUtils.lerp;
@@ -2633,6 +2636,7 @@ function start() {
     hero.body.rotation.z = hero.dead ? 0 : bank;
     updateCape(dt, dodging ? 3 : w * 1.6 + Math.abs(bank) * 2);
     mocapHero.update(dt, anim);
+    realHero.update(dt, anim);
   }
 
   // ---------- movement helpers ----------
