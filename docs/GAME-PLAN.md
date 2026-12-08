@@ -1,5 +1,7 @@
 # Four-StaRPG - Game Plan (scope v1, 12/07 DRAFT)
 
+> **Status: brainstorm, nothing locked.** Dan is not settled on these mechanics yet (12/07). Treat every system here as a proposal to test.
+
 The organized, one-place plan. `DESIGN.md` stays the running notebook and decision log; this file is the
 "what are we making and in what order" answer. Sources are listed at the bottom; the method used here is the
 standard one most studios follow: **experience goal -> pillars -> core loops -> systems -> scope -> milestones.**
@@ -183,6 +185,7 @@ the content is big, so nothing has to be rebuilt.
 | Attack height | Low / mid / high; decides the right answer |
 
 ## 14. Sources
+*Note: these were gathered from web searches (summaries and excerpts), not read in full; the books and talks are worth reading or watching directly.*
 - MDA framework - Hunicke, LeBlanc, Zubek (2004): https://users.cs.northwestern.edu/~hunicke/MDA.pdf
 - Gamer motivation model - Quantic Foundry: https://quanticfoundry.com/wp-content/uploads/2019/04/Gamer-Motivation-Model-Reference.pdf
 - God of War pillars (combat, father/son, exploration): https://blog.playstation.com/2018/12/05/how-santa-monica-studios-nailed-exploration-in-god-of-war/
