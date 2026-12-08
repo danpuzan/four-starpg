@@ -3518,6 +3518,13 @@ function start() {
   }
   document.querySelectorAll('[data-class]').forEach(b => b.addEventListener('click', () => setClass(b.dataset.class)));
   setClass(CLASSES[params.get('class')] ? params.get('class') : 'vanguard');
+  // Stormbrand look test (Elementalist Q): Current / Pro / Ink
+  function setSpellLook(v) {
+    spells.look = v;
+    document.querySelectorAll('[data-fx]').forEach(b => b.classList.toggle('on', b.dataset.fx === spells.look));
+  }
+  document.querySelectorAll('[data-fx]').forEach(b => b.addEventListener('click', () => setSpellLook(b.dataset.fx)));
+  setSpellLook(params.get('fx') || 'current');
 
   // every light also lights layer 1, where the hero lives
   scene.traverse((o) => { if (o.isLight) o.layers.enableAll(); });
@@ -3584,7 +3591,7 @@ function start() {
   }
   window.addEventListener('resize', onResize);
 
-  window.proto = { inkWarden, hero, enemies, boss, quest, player, setClass, spells, stats: () => stats, gainXp, dropItem, toggleInventory, refreshStats, useSkill, pointer, camera, setPreset, setLook, setQuality, renderer, obstacles,
+  window.proto = { setSpellLook, inkWarden, hero, enemies, boss, quest, player, setClass, spells, stats: () => stats, gainXp, dropItem, toggleInventory, refreshStats, useSkill, pointer, camera, setPreset, setLook, setQuality, renderer, obstacles,
     talk: talkToLumen, advance: () => dialog && advanceDialog(), cam, now: () => clock.elapsedTime,
     sizes: () => Object.fromEntries(MODEL_IDS.map(id => [id, modelSize(id).size.toArray().map(v => +v.toFixed(2))])),
     moveTo: (x, z) => { hero.target = new THREE.Vector3(x, 0, z); },

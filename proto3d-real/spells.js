@@ -3,6 +3,7 @@
 // Everything here is GPU-cheap: two particle pools, camera-facing ribbons for lightning and beams,
 // a few shared meshes, and three reusable lights (a fixed light count avoids shader-recompile stutter).
 import * as THREE from 'three';
+import { createStormVariants } from './stormfx.js';
 
 export const CLASSES = {
   vanguard: { name: 'Vanguard', blurb: 'Sword and starlight: Slash, Starbolt, Dash, Nova.' },
@@ -1825,8 +1826,12 @@ export function createSpells(ctx) {
     });
   }
 
+  // Stormbrand in two new looks for a side-by-side test (stormfx.js): 'pro' and 'ink'; 'current' is the one above
+  const storm = createStormVariants({ scene, camera, renderer, ctx, addFx, after, flash, holdLight, release, tint, decal, shockwave,
+    scorchTex, glowTex, glow, spark, puff, many, burst, boltPath, fly, strike, area, targetNear, aimPoint, bodyPoint, drop, C, groundOf });
+  let look = 'current';
   const SPELLS = {
-    elementalist: { q: stormbrand, w: glacialArc, r: eclipse, t: steamburst, g: solarLance },
+    elementalist: { q: aim => (look === 'current' ? stormbrand(aim) : storm[look](aim)), w: glacialArc, r: eclipse, t: steamburst, g: solarLance },
     fortune: { q: gildedVolley, w: midasRay, r: orrery },
     mirror: { q: mirrorWard, w: glassStep, r: prismLance },
   };
@@ -1837,6 +1842,8 @@ export function createSpells(ctx) {
       if (fn) fn(aim);
     },
     get luck() { return luck; },
+    get look() { return look; },
+    set look(v) { look = ['pro', 'ink'].includes(v) ? v : 'current'; },
     update(dt) {
       T += dt;
       renderer.getDrawingBufferSize(_buf);
