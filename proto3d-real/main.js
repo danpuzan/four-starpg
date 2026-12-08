@@ -16,6 +16,7 @@ import * as Loot from './loot.js';
 import { createSpells, CLASSES } from './spells.js';
 import { createInkWarden } from './inkwarden.js';
 import { inkMaterial, outlineMaterial, inkify } from './inkstyle.js';
+import { createMocapHero } from './mocaphero.js';
 
 const params = new URLSearchParams(location.search);
 const TEST_MODE = params.has('test');   // headless tests: drive frames with timers instead of the screen refresh
@@ -793,7 +794,7 @@ function start() {
       const kneeCap = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), plate);
       kneeCap.position.set(0, -0.43, 0.04);
       const thigh = joint(side * 0.1, 0.95, 0, limb(0.075, 0.058, 0.44, darkCloth), kneeCap, knee);
-      return { thigh, knee };
+      return { thigh, knee, boot };
     });
     // hips: belt, a skirt of leather strips over the thighs
     const hips = joint(0, 0.95, 0);
@@ -2461,26 +2462,98 @@ function start() {
 
   // ---------- hero animation ----------
   const ease = t => 1 - Math.pow(1 - THREE.MathUtils.clamp(t, 0, 1), 3);
+  // Locomotion (Dan 12/08: loose and dynamic, "like Link in Breath of the Wild"), all procedural:
+  // - the stride is driven by the distance actually travelled, so the feet never slide and cadence follows speed;
+  // - springs give the body weight: it leans into a start, rocks back and settles on a stop, banks into turns;
+  // - arms, head and cape trail a beat behind the body (overlapping action), so nothing moves as one stiff block;
+  // - idle breathes, shifts its weight and glances around.
+  const spring = (s, target, dt, freq, damp) => {   // s = { x, v }; damp below 1 overshoots a little
+    const w = freq * Math.PI * 2;
+    s.v += (w * w * (target - s.x) - 2 * damp * w * s.v) * dt;
+    s.x += s.v * dt;
+    return s.x;
+  };
+  const S = () => ({ x: 0, v: 0 });
+  const STRIDE = 3.3;   // metres per full run cycle (two steps)
+  const anim = { phase: 0, speed: 0, accel: 0, px: 0, pz: 0, yaw: 0, init: false, lean: S(), bank: S(), armL: S(), armR: S(),
+    headX: S(), look: S(), lookTarget: 0, lookAt: 0, lastFoot: 0 };
+  // hero look test: the code-built wanderer, or a skinned mannequin with motion capture (Hero buttons, ?hero=mocap)
+  const mocapHero = createMocapHero({ holder: hero.holder, runSpeed: HERO.speed });
+  function setHeroModel(mode) {
+    const mocap = mode === 'mocap';
+    mocapHero.visible = mocap;
+    hero.body.traverse((o) => { if (o.isMesh) o.visible = !mocap; });   // the rig keeps running, unseen
+    document.querySelectorAll('[data-hero]').forEach(b => b.classList.toggle('on', b.dataset.hero === mode));
+  }
+  document.querySelectorAll('[data-hero]').forEach(b => b.addEventListener('click', () => setHeroModel(b.dataset.hero)));
+  setHeroModel(params.get('hero') === 'mocap' ? 'mocap' : 'code');
   function animateHero(dt, now, moving) {
     const rig = hero.rig;
     const lerp = THREE.MathUtils.lerp;
     const k = Math.min(1, dt * 14);
-    // walk cycle: legs swing, knees fold on the way forward, arms counter-swing, shoulders twist
-    const stride = gameTime * 9.5;
-    const swing = moving ? Math.sin(stride) : 0;
+    const hp = hero.holder.position;
+    if (!anim.init) {
+      Object.assign(anim, { px: hp.x, pz: hp.z, yaw: hero.holder.rotation.y, init: true });
+    }
+    const sdt = Math.min(dt, 1 / 30);   // springs stay stable through a hitch
+    const travelled = Math.hypot(hp.x - anim.px, hp.z - anim.pz);
+    const yawRate = dt > 0 ? Math.atan2(Math.sin(hero.holder.rotation.y - anim.yaw), Math.cos(hero.holder.rotation.y - anim.yaw)) / dt : 0;
+    anim.px = hp.x;
+    anim.pz = hp.z;
+    anim.yaw = hero.holder.rotation.y;
+    const prev = anim.speed;
+    const measured = dt > 0 ? Math.min(travelled / dt, 10) : 0;
+    anim.speed += ((moving ? measured : 0) - anim.speed) * Math.min(1, dt * 14);
+    anim.accel += ((dt > 0 ? (anim.speed - prev) / dt : 0) - anim.accel) * Math.min(1, dt * 10);
+    const w = THREE.MathUtils.clamp(anim.speed / HERO.speed, 0, 1);   // 0 = standing, 1 = full run
+    anim.phase += (anim.speed / STRIDE) * Math.PI * 2 * dt;
+    const ph = anim.phase;
+    const t = gameTime;
+    // footfalls: a puff of dust under each foot as it lands
+    const foot = Math.floor((ph + Math.PI / 2) / Math.PI);
+    if (foot !== anim.lastFoot) {
+      anim.lastFoot = foot;
+      if (w > 0.5) burst(hp.x + Math.cos(hero.holder.rotation.y) * (foot % 2 ? 0.1 : -0.1), 0.05, hp.z, 3, DUST, { speed: 0.8, life: 0.5, size: 0.18, gravity: -0.5, up: 0.2 });
+    }
+    // legs: the thigh swings through, the knee folds hard as the leg comes forward (heel toward the seat) and is
+    // nearly straight at contact; the foot points down as it pushes off. Idle: one knee softly bent, weight on the other.
+    const shift = Math.sin(t * 0.45);
     rig.legs.forEach((l, i) => {
-      const s = i === 0 ? swing : -swing;
-      l.thigh.rotation.x = lerp(l.thigh.rotation.x, -s * 0.6, k);
-      const fold = moving ? Math.max(0, Math.sin(stride + (i === 0 ? 1.3 : 1.3 + Math.PI))) * 1.0 : 0.05;
-      l.knee.rotation.x = lerp(l.knee.rotation.x, fold, k);
+      const p = ph + (i ? Math.PI : 0);
+      const sw = Math.sin(p);
+      const idleKnee = 0.05 + (i ? Math.max(0, shift) : Math.max(0, -shift)) * 0.12;
+      l.thigh.rotation.x = -sw * 0.62 * w - idleKnee * 0.4 * (1 - w);
+      l.thigh.rotation.z = (i ? 1 : -1) * 0.03 * (1 - w);
+      l.knee.rotation.x = w * (0.22 + Math.max(0, Math.sin(p + 2.2)) * 1.6) + idleKnee * (1 - w);
+      l.boot.rotation.x = w * (Math.max(0, -Math.sin(p + 0.5)) * 0.55 - 0.15) - l.thigh.rotation.x * 0.2 * (1 - w);
     });
-    hero.body.position.y = moving ? -0.03 + Math.abs(Math.cos(stride)) * 0.05 : Math.sin(gameTime * 2) * 0.008;
-    let torsoX = moving ? 0.12 : Math.sin(gameTime * 2) * 0.01;
-    let torsoY = swing * 0.1;
+    // the body drops as each foot lands and floats between steps; idle breathes
+    hero.body.position.y = w * (0.035 - 0.075 * Math.abs(Math.sin(ph))) + (1 - w) * (Math.sin(t * 1.7) * 0.006 - 0.012);
+    hero.body.position.x = (1 - w) * shift * 0.018;
+    rig.hips.rotation.y = Math.sin(ph) * 0.24 * w;
+    rig.hips.rotation.z = Math.cos(ph) * 0.05 * w + shift * 0.03 * (1 - w);
+    // lean: forward with speed, harder while accelerating, back when braking; the spring overshoots, so a stop
+    // rocks back and settles instead of freezing
+    const leanTo = 0.03 + 0.2 * w + THREE.MathUtils.clamp(anim.accel * 0.008, -0.14, 0.14);
+    const lean = spring(anim.lean, leanTo, sdt, 2.2, 0.42);
+    // bank into turns, more at speed
+    const bank = spring(anim.bank, THREE.MathUtils.clamp(-yawRate * anim.speed * 0.03, -0.32, 0.32), sdt, 2.6, 0.55);
+    let torsoX = lean + Math.sin(t * 1.7) * 0.015 * (1 - w);
+    let torsoY = -Math.sin(ph) * 0.2 * w;   // shoulders twist against the hips
+    // arms counter-swing with the legs and trail a little behind them; elbows bend more as he runs
+    const swingL = spring(anim.armL, Math.sin(ph) * 0.85 * w + shift * 0.03 * (1 - w), sdt, 3.2, 0.5);
+    const swingR = spring(anim.armR, -Math.sin(ph) * 0.55 * w, sdt, 3.2, 0.5);
     const rest = {
-      lx: swing * 0.5, lz: -0.12, le: -0.25 - (moving ? 0.2 : 0),
-      rx: -0.2 - swing * 0.3, rz: 0.12, re: -0.55, sx: 2.35, sz: 0,   // blade held low, angled forward
+      lx: swingL, lz: -0.12 - 0.12 * w - Math.sin(t * 1.7) * 0.01 * (1 - w), le: -0.22 - 1.0 * w - Math.max(0, -Math.sin(ph)) * 0.35 * w,
+      rx: -0.2 + swingR, rz: 0.12 + 0.1 * w, re: -0.55 - 0.5 * w, sx: 2.35, sz: 0,   // blade held low, angled forward
     };
+    // the head stays level and keeps looking ahead (counters the lean and the bob, lags a hair); idle, it glances around
+    if (w < 0.1 && now > anim.lookAt) {
+      anim.lookAt = now + 1.5 + Math.random() * 2.5;
+      anim.lookTarget = Math.random() < 0.4 ? 0 : (Math.random() - 0.5) * 1.1;
+    }
+    const look = spring(anim.look, w < 0.1 ? anim.lookTarget : 0, sdt, 1.4, 0.8);
+    const headX = spring(anim.headX, -lean * 0.7 + Math.abs(Math.sin(ph)) * 0.06 * w, sdt, 3, 0.6);
     let pose = rest;
     const s = hero.slash;
     if (s) {
@@ -2550,13 +2623,16 @@ function start() {
     hero.sword.rotation.z = lerp(hero.sword.rotation.z, pose.sz, kk);
     rig.torso.rotation.y = lerp(rig.torso.rotation.y, torsoY, kk);
     rig.torso.rotation.x = lerp(rig.torso.rotation.x, torsoX, kk);
-    rig.hips.rotation.y = rig.torso.rotation.y * 0.35;
-    rig.head.rotation.y = -rig.torso.rotation.y * 0.5;   // eyes stay on the target while the body twists
-    hero.tabard.rotation.x = moving ? -0.25 : 0;
-    // dodge: tuck low; death: fall
+    if (s || c) rig.hips.rotation.y = rig.torso.rotation.y * 0.35;   // attacks twist from the hips
+    rig.head.rotation.y = -rig.torso.rotation.y * 0.5 + look;   // eyes stay on the target while the body twists
+    rig.head.rotation.x = headX;
+    hero.tabard.rotation.x = -0.3 * w - anim.lean.v * 0.08;   // flaps back, and swings on a stop
+    // dodge: tuck low; death: fall; otherwise bank into turns
     const dodging = hero.dodge && hero.dodge.until > now;
     hero.body.rotation.x = lerp(hero.body.rotation.x, hero.dead ? -1.4 : (dodging ? 0.45 : 0), Math.min(1, dt * 10));
-    updateCape(dt, dodging ? 3 : (moving ? 1.5 : 0));
+    hero.body.rotation.z = hero.dead ? 0 : bank;
+    updateCape(dt, dodging ? 3 : w * 1.6 + Math.abs(bank) * 2);
+    mocapHero.update(dt, anim);
   }
 
   // ---------- movement helpers ----------
@@ -3137,7 +3213,10 @@ function start() {
         if (d < 0.12) {
           hero.target = null;
         } else {
-          const step = Math.min(d, HERO.speed * stats.speedMult * dt);
+          // a tenth of a second to reach full speed: enough to feel weight, not enough to feel slow
+          const full = HERO.speed * stats.speedMult;
+          hero.runSpeed = Math.min(full, (hero.runSpeed || 0) + full * 10 * dt);
+          const step = Math.min(d, hero.runSpeed * dt);
           walkFrom = { x: hp.x, z: hp.z, dirX: dx / d, dirZ: dz / d, step };
           hp.x += (dx / d) * step;
           hp.z += (dz / d) * step;
@@ -3166,6 +3245,7 @@ function start() {
         talkToLumen();
       }
     }
+    if (!moving) hero.runSpeed = Math.max(0, (hero.runSpeed || 0) - HERO.speed * 8 * dt);   // a quick re-start keeps its momentum
     animateHero(dt, now, moving);
     pushOut(hp, 0.4);
     heroLight.position.set(hp.x + Math.sin(hero.holder.rotation.y) * 0.3, 1.5, hp.z + Math.cos(hero.holder.rotation.y) * 0.3);
