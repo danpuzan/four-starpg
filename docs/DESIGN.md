@@ -1,7 +1,7 @@
 # Four-StaRPG - Design Notes
 
 The living design doc. Update it whenever a decision is made, so every work session starts from here.
-**The organized plan (pillars, loops, scope, milestones) lives in `docs/GAME-PLAN.md`.**
+**The organized plan (pillars, loops, scope, milestones) lives in `docs/GAME-PLAN.md`; professional design rules to check ideas against are in `docs/DESIGN-PRINCIPLES.md`.**
 
 ## Vision
 - **Four starting classes, one per fallen star**, each a different genre of game. Pick the one that matches the kind of game you like; replay with another.
@@ -346,3 +346,4 @@ Every class shares the same skeleton; each class changes what fighting, loot and
 - 2026-12-07: Strategy v1 drafted (wishes-on-stars theme, 4 pillars, rifts with their own art styles, Persona-style splash art, Imbalance meter). Draft until Dan approves.
 - 2026-12-07: Imbalance meter parked. New ideas logged: attack heights (jump/duck/parry), collapsing-star boss timer and portal, star shards (temporary) and star chips (socketed spells).
 - 2026-12-07: docs/GAME-PLAN.md written: pitch, experience goals, revised pillars, loops, systems map, combat heights, release-1 scope, milestones M0-M6, sourced review. Draft until Dan approves.
+- 2026-12-08: DESIGN-PRINCIPLES.md written (22 sources, most read in full, each with what it means for us). GAME-PLAN gained an engineering strategy (data-driven content, simulation separate from rendering, in-game tools). Dan's vision: PoE-level ambition with Claude as the programming team; wants strategic as well as tactical help. Ideas from principles to discuss: posture bar on elites/bosses, re-slottable chips, reactive NPC lines after failed dives, companion cue for exploring.

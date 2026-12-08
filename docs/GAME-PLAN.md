@@ -171,6 +171,24 @@ the content is big, so nothing has to be rebuilt.
 9. **Fun is learning** (Raph Koster): each rift should teach one new pattern (a new enemy height mix, a new rule),
    or it will feel like more of the same.
 
+## 12b. Engineering strategy (Dan + Claude as the "studio")
+Goal: a PoE-ambition game built by one designer with Claude as the programming team. That only works if the code
+is built so content is cheap and nothing has to be rewritten later.
+- **Data-driven content.** Enemies, attacks (with height + telegraph), spells, items, affixes, chips and rifts live
+  in data files (JS/JSON). Code = systems that read data. Adding an enemy = adding data, not code.
+- **Simulation separate from rendering.** Game state (positions, HP, cooldowns, loot) in plain objects updated by a
+  fixed-step simulation; Three.js only draws it. This is what makes online play (server checks the state) and
+  saves (state serializes to JSON) possible without a rewrite. Biggest structural task before M4.
+- **Module boundaries:** `combat` (heights, parry, posture), `spells`, `enemies/ai`, `loot` (already exists),
+  `progression` (chips, crafting), `save`, `net`, `ui`, `world/rifts`. Each module has a small interface.
+- **Tools in the game page** (the Diablo II lesson): a debug panel to spawn enemies, change attack timings, give
+  items, show hitboxes and telegraph windows, and slow time. Tuning happens live, not by editing code.
+- **Automated checks:** the headless test harness already exists; add one scripted fight per milestone and a
+  balance sheet generated from the data files (time-to-kill per enemy per level).
+- **Always playable:** the live GitHub Pages build should always work; risky work goes on a branch.
+- **Session ritual:** start by reading `GAME-PLAN.md` + `DESIGN.md` log; end by logging decisions there.
+  Principles to check ideas against: `DESIGN-PRINCIPLES.md`.
+
 ## 13. Glossary
 | Term | Meaning |
 |---|---|
@@ -185,7 +203,7 @@ the content is big, so nothing has to be rebuilt.
 | Attack height | Low / mid / high; decides the right answer |
 
 ## 14. Sources
-*Note: these were gathered from web searches (summaries and excerpts), not read in full; the books and talks are worth reading or watching directly.*
+*Note (12/08): the most important of these were then read in full and distilled, with "what it means for us", in `DESIGN-PRINCIPLES.md`.*
 - MDA framework - Hunicke, LeBlanc, Zubek (2004): https://users.cs.northwestern.edu/~hunicke/MDA.pdf
 - Gamer motivation model - Quantic Foundry: https://quanticfoundry.com/wp-content/uploads/2019/04/Gamer-Motivation-Model-Reference.pdf
 - God of War pillars (combat, father/son, exploration): https://blog.playstation.com/2018/12/05/how-santa-monica-studios-nailed-exploration-in-god-of-war/
