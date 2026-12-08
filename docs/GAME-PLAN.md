@@ -8,6 +8,15 @@ standard one most studios follow: **experience goal -> pillars -> core loops -> 
 
 ---
 
+## 0. Dan's direction so far (his words, 12/08) - this outranks everything below
+- **Every class identity must be unique.**
+- **Reading attack heights** is a unique feature Dan likes.
+- **Story core:** the balance of the universe is shifting and crumbling because the stars took too many wishes
+  (playing on people wishing upon a star). Because everything is out of whack, the hero could be pixelated (if Dan goes that route).
+- **Look:** a beautiful, mature, serene, moonlit 3D world, plus some traditional, strongly contoured paper-style art.
+- **Not decided:** rifts, dream worlds, dreamers, how wishes work in play. Everything about rifts below is
+  **Claude's proposal**, kept only as options to brainstorm.
+
 ## 1. The pitch (one sentence)
 > A dark-fantasy action RPG where wishes made on fallen stars tear open worlds built from people's imaginations;
 > you and your invited friends fight through them, read and counter every attack, and dive into each collapsing
