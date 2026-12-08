@@ -72,7 +72,11 @@ Run: push for the timer bonus or play safe. Long term: which chips in which sock
 - **Sinks matter** (Path of Exile's lesson): stardust is spent on crafting, so drops stay valuable.
   PoE has no gold at all; its currency items are consumed when used.
 - Star chips replace "auto-unlock on level up". Skills are found in the world (Dan's 12/06 rule).
-- **Name rule:** dust = money, shard = temporary, chip = permanent. Rename the first quest's "star fragments" (suggest: "Lumen's embers").
+- **Who said what (12/08):** star shards (temporary bonuses) and star chips / "star pieces" (slot into gear to
+  learn new spells or get power-ups) are **Dan's ideas**. Stardust as a salvage/crafting currency was **Claude's**
+  addition when building the loot test (12/07); Dan only mentioned star dust as sparks flying off the collapsing
+  star. Stardust's role is open: keep, rename or drop.
+- **Name rule (proposal):** dust = money, shard = temporary, chip = permanent. Rename the first quest's "star fragments" (suggest: "Lumen's embers").
 
 ## 6. Combat model
 ### Attack heights (shared by every class)
@@ -202,9 +206,9 @@ is built so content is cheap and nothing has to be rewritten later.
 | Rift | A pocket world made from one person's wish |
 | Dreamer | The person whose wish made the rift |
 | Collapsing star | The timer and portal behind each rift's boss |
-| Stardust | Currency, from salvage; spent on crafting |
+| Stardust | (Claude's proposal, open) Currency from salvage; spent on crafting |
 | Star shard | Temporary buff item |
-| Star chip | Permanent socket item; grants a spell or power |
+| Star chip (or star piece) | Slots into gear to learn a new spell or get a power-up (Dan's idea) |
 | Luck | Fortune's build-and-spend meter, plus a small stat for everyone |
 | Attack height | Low / mid / high; decides the right answer |
 
