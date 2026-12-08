@@ -8,6 +8,56 @@ The living design doc. Update it whenever a decision is made, so every work sess
 - **Feel:** snappy and responsive - instant movement, clear hit feedback, buffered inputs, no mushy delays.
 - **World:** much larger than the v0.1 village, built region by region (one region per star) once the core feels right.
 
+## Strategy v1: the spine (12/07, DRAFT - Dan reviewing)
+Story, art, combat and loot are intertwined, so they can't be designed one at a time. Fix: **one theme that
+every system has to answer to.** Each new idea gets checked against the theme and the pillars; if it fits none, it waits.
+
+### Theme (Dan's idea): wishes on stars
+- People wish on the stars. Too many wishes were made and the stars broke under the weight; that's the imbalance.
+- Unfinished wishes and imaginations leak out as **rifts**: pocket worlds built from someone's daydream, fear or memory.
+- The hero mends the stars by entering rifts and resolving the wish behind each one (grant it, break it, or change it).
+- Open question that gives the story its bite: is the hero a wish too? (It would explain a pixel hero in a 3D world.)
+
+### Pillars (the filter for every feature)
+1. **Every wish has a price.** Power, luck and loot come from wishes, and wishes push the world off balance.
+2. **Skill over stats.** Reading, dodging, parrying and timing beat grinding levels.
+3. **Every world is someone's imagination.** A new rift is a new look, new rules and a new story. That is the exploration reward.
+4. **Play together, privately.** Your sky, your invited friends (the online plan already chosen).
+
+### How the theme ties each system together
+| System | Tie-in |
+|---|---|
+| Classes | Each class is a kind of wish: Vanguard = to protect, Elementalist = to command nature, Fortune = to be lucky/rich, Mirror = to be someone else |
+| Currency | Stardust = crystallized wishes; spent to "wish" on gear (reroll, upgrade, add a power) |
+| Loot rarity | The 5 star tiers already fit (Dull to Celestial) |
+| Luck | Fortune's Luck meter, bad-luck protection and lucky events are wishes "coming true" |
+| Difficulty / endgame | **Imbalance meter:** the more you wish (craft, spend), the more unstable your world gets: harder rifts, better drops. Player-chosen difficulty, like PoE's atlas or Diablo's world tiers; also eases over-leveling |
+| Art | Home world keeps one look; each rift keeps the look of the mind that made it (see below) |
+| Online | Each private world is "your sky"; inviting friends = sharing your constellation |
+| Bosses | Each boss is a wish gone wrong (the Hollow Warden: a wish to keep something safe forever) |
+
+### Mixing art styles without it looking like a mess
+Rifts give the story reason for mixed styles (like Spider-Verse, where every hero keeps their own art style). Rules that keep it intentional:
+- **Home world = one style** (the Hybrid moonlit look). It is the anchor the player returns to.
+- **One style per rift, decided by its dreamer:** a child's wish = painted/storybook; an old gamer's = pixel-3D; a poet's = ink and wash.
+  Two of these were already built as look tests (ink and wash, pixel-3D) and can come back.
+- **Shared across every style:** the same palette rules, lighting direction, UI and VFX language, so it still feels like one game.
+- **The hero keeps one look everywhere** (pixel or Hybrid, still undecided) and so becomes the visual constant.
+- **Splash art on triggers**, like Persona 5's full-screen cut-ins: crits, Luck spends, perfect parries, boss phase changes, ultimates.
+  Dan can draw these (2D stills), and they need no rigging. Use them rarely so they stay special.
+
+### Scope plan (to keep it finishable)
+- **Release 1 = home world + 2 rifts + 4 classes + private online play.** Everything else is a later update.
+- Build order: finish one rift fully (look, enemies, boss, story) before starting another; the first rift is the template.
+- New ideas go in a "later" list, not into the current phase.
+- Each phase still ends with a build Dan plays and judges (see the roadmap below).
+
+### Decisions for Dan
+- OK with the wishes theme and the four pillars?
+- Is the hero a wish (yes/no/hidden twist)?
+- First rift's dreamer and style?
+- Brawler: keep it (a 5th wish, "to be strongest") or drop it?
+
 ## The four classes
 
 | Class | Genre | Where fights happen | Skill expression | Status |
@@ -220,7 +270,7 @@ Every class shares the same skeleton; each class changes what fighting, loot and
 3. **Content pipeline:** Dan's art in the game (cutout rig for bosses, sprite sheets or rigs for characters), a simple region
    editor or data files, region streaming (load the next area while you walk). *Exit:* a new area takes days, not weeks.
 4. **Chapter 1 complete:** 3-4 areas, side quests, 3 bosses, the first star story. *Exit:* 1-2 hours of game Dan is proud of.
-5. **Second class** (probably Beastbinder or Duelist), reusing the loop with its own battle screen. Then the other two.
+5. **Real class kits** for Elementalist, Fortune and Mirror (replacing the 12/07 graphics test), plus the first rift (see "Strategy v1").
 6. **Polish and release:** sound and music, settings menu, tutorial, performance pass on a weak laptop, itch.io page.
 
 ### Good references for planning an RPG
@@ -267,3 +317,4 @@ Every class shares the same skeleton; each class changes what fighting, loot and
   (one object per private world) + nightly backup via GitHub Actions. Not built yet; no export codes.
 - 2026-12-07: Classes are now Vanguard, Elementalist, Fortune, Mirror (Duelist and Beastbinder scrapped; Brawler open). Spell graphics test in spells.js, playable in the quest map.
 - Next up: Dan plays the loot loop; then the saving decision, a vendor/crafting use for stardust, and a skill-tree or learned-skills plan.
+- 2026-12-07: Strategy v1 drafted (wishes-on-stars theme, 4 pillars, rifts with their own art styles, Persona-style splash art, Imbalance meter). Draft until Dan approves.
