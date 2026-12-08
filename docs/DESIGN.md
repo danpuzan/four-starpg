@@ -9,7 +9,7 @@ The living design doc. Update it whenever a decision is made, so every work sess
 - **Feel:** snappy and responsive - instant movement, clear hit feedback, buffered inputs, no mushy delays.
 - **World:** much larger than the v0.1 village, built region by region (one region per star) once the core feels right.
 
-## Strategy v1: the spine (12/07, DRAFT - Dan reviewing)
+## Strategy v1: the spine (12/07 draft - SUPERSEDED by docs/GAME-PLAN.md; kept for history)
 Story, art, combat and loot are intertwined, so they can't be designed one at a time. Fix: **one theme that
 every system has to answer to.** Each new idea gets checked against the theme and the pillars; if it fits none, it waits.
 
