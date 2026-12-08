@@ -15,6 +15,7 @@ import { FullScreenQuad } from '../lib3d/jsm/postprocessing/Pass.js';
 import * as Loot from './loot.js';
 import { createSpells, CLASSES } from './spells.js';
 import { createInkWarden } from './inkwarden.js';
+import { inkMaterial, outlineMaterial, inkify } from './inkstyle.js';
 
 const params = new URLSearchParams(location.search);
 const TEST_MODE = params.has('test');   // headless tests: drive frames with timers instead of the screen refresh
@@ -2746,13 +2747,24 @@ function start() {
   // The hidden 3D rig keeps posing underneath, so hits, effects and the fight work the same either way.
   const inkWarden = createInkWarden({ scene, boss, camera,
     radialTexture: new THREE.CanvasTexture(radialCanvas(64, [[0, 'rgba(0,0,0,0.75)'], [1, 'rgba(0,0,0,0)']])) });
+  // the 3D Warden in Dan's graphic ink style: hard black shadow, light only on the forms facing it, thin contours
+  const OUTLINE = outlineMaterial();
+  const inkSkin = inkMaterial({ light: 0xb2aa9c, cut: 0.9, mid: 1 });   // light tone kept under the bloom threshold
+  const graphicWarden = inkify(boss.body, new Map([
+    [bossSkin, inkSkin],
+    [bossBone, inkMaterial({ light: 0xc2b9a3, shadow: 0x2a2520, cut: 0.2 })],
+    [obsidian, inkMaterial({ light: 0x2a2830, cut: 0.6 })],
+    [ragMat, inkMaterial({ light: 0x5a4c40, cut: 0.6 })],
+    [ironMat, inkMaterial({ light: 0x7a7880, cut: 0.6 })],
+  ]), OUTLINE);
   function setWarden(mode) {
     inkWarden.visible = mode === 'ink';
     boss.body.visible = mode !== 'ink';
+    graphicWarden.set(mode === 'graphic');
     document.querySelectorAll('[data-warden]').forEach(b => b.classList.toggle('on', b.dataset.warden === mode));
   }
   document.querySelectorAll('[data-warden]').forEach(b => b.addEventListener('click', () => setWarden(b.dataset.warden)));
-  setWarden(params.get('warden') === 'ink' ? 'ink' : '3d');
+  setWarden(['ink', 'graphic'].includes(params.get('warden')) ? params.get('warden') : '3d');
   // turn the pose numbers into joint angles. The legs are solved so the feet stay planted: the hips sit
   // exactly as high as the bent legs reach.
   const THIGH = 1.0;
@@ -3056,6 +3068,7 @@ function start() {
     for (const key in pose) pose[key] = THREE.MathUtils.lerp(pose[key], target[key] ?? 0, k);
     poseBoss(now, walking);
     inkWarden.update(now, walking, pose);
+    inkSkin.uniforms.uFlash.value = Math.min(1, boss.pulse) * 0.5;
 
     // the stolen starlight in its chest pulses brighter as it fights; in phase 2 the cracks and eyes burn red
     const awake = boss.state !== 'sleep' && boss.state !== 'dead';
