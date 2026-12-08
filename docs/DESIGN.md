@@ -31,7 +31,9 @@ every system has to answer to.** Each new idea gets checked against the theme an
 | Currency | Stardust = crystallized wishes; spent to "wish" on gear (reroll, upgrade, add a power) |
 | Loot rarity | The 5 star tiers already fit (Dull to Celestial) |
 | Luck | Fortune's Luck meter, bad-luck protection and lucky events are wishes "coming true" |
-| Difficulty / endgame | **Imbalance meter:** the more you wish (craft, spend), the more unstable your world gets: harder rifts, better drops. Player-chosen difficulty, like PoE's atlas or Diablo's world tiers; also eases over-leveling |
+| Difficulty / endgame | Open. *Imbalance meter PARKED (Dan 12/07: doesn't like it, unclear with several players).* If something like it returns, it would be per run, set by whoever opens the rift, like a WoW Mythic+ key or a PoE map's modifiers |
+| Boss timer | **Collapsing star** behind each boss (see "Ideas 12/07" below) |
+| Star items | Stardust (currency) < Star shards (temporary buffs) < Star chips (socketed into gear) |
 | Art | Home world keeps one look; each rift keeps the look of the mind that made it (see below) |
 | Online | Each private world is "your sky"; inviting friends = sharing your constellation |
 | Bosses | Each boss is a wish gone wrong (the Hollow Warden: a wish to keep something safe forever) |
@@ -45,6 +47,29 @@ Rifts give the story reason for mixed styles (like Spider-Verse, where every her
 - **The hero keeps one look everywhere** (pixel or Hybrid, still undecided) and so becomes the visual constant.
 - **Splash art on triggers**, like Persona 5's full-screen cut-ins: crits, Luck spends, perfect parries, boss phase changes, ultimates.
   Dan can draw these (2D stills), and they need no rigging. Use them rarely so they stay special.
+
+### Ideas 12/07 (Dan, not decided)
+- **Attack heights (low / mid / high):** each enemy attack has a height, shown by its telegraph.
+  - Low (sweeps, ground waves): jump over.
+  - High (overhead swings, beams at head height): duck, or bob and weave.
+  - Mid (thrusts, projectiles): parry or block, which feeds Mirror's "steal the move".
+  - Precedents: Sekiro (jump the sweep, counter the thrust), For Honor (directional guard), boxing games (bob and weave).
+  - Doable. The hard part is reading height from a top-down camera, so each height needs its own telegraph color and shape,
+    plus a shadow under a jumping hero. Dodge-roll stays as the "always works but costs a cooldown" answer.
+  - Could become the shared defensive layer for all classes; bob and weave also suits the Brawler.
+- **Collapsing star timer:** behind each map's boss, a star is collapsing (the real terms: gravitational collapse, then supernova).
+  It shrinks inward while sparks, dust and shards spray off its edges. Beat the boss and dive into the star before it implodes,
+  and it becomes the portal to the next world.
+  - Precedents: Majora's Mask (falling moon), Diablo 3 Greater Rifts and WoW Mythic+ (timed runs).
+  - Suggested softening: the timer starts at the boss area, not on map entry. Missing it means the star implodes and you are
+    thrown back out with your loot (retry), instead of losing progress. Beating it with time left gives bonus drops.
+  - The visual is doable with the existing particle and shader system.
+- **Star items, three tiers:**
+  - **Stardust:** currency (already in the game, from salvage).
+  - **Star shards:** temporary, used up (a timed buff, like PoE flasks or Diablo shrines). They spray out of collapsing stars.
+  - **Star chips:** permanent, socketed into gear to grant a spell or power, like PoE skill gems, FF7 materia or Diablo gems.
+    This also answers "where do skills come from?": you find chips in the world, which fits "learned in the world".
+  - Naming clash to fix: the first quest's "star fragments" are quest items; rename one.
 
 ### Scope plan (to keep it finishable)
 - **Release 1 = home world + 2 rifts + 4 classes + private online play.** Everything else is a later update.
@@ -318,3 +343,4 @@ Every class shares the same skeleton; each class changes what fighting, loot and
 - 2026-12-07: Classes are now Vanguard, Elementalist, Fortune, Mirror (Duelist and Beastbinder scrapped; Brawler open). Spell graphics test in spells.js, playable in the quest map.
 - Next up: Dan plays the loot loop; then the saving decision, a vendor/crafting use for stardust, and a skill-tree or learned-skills plan.
 - 2026-12-07: Strategy v1 drafted (wishes-on-stars theme, 4 pillars, rifts with their own art styles, Persona-style splash art, Imbalance meter). Draft until Dan approves.
+- 2026-12-07: Imbalance meter parked. New ideas logged: attack heights (jump/duck/parry), collapsing-star boss timer and portal, star shards (temporary) and star chips (socketed spells).
