@@ -30,12 +30,18 @@ pure social or creativity players. This is a filter: features for other player t
 ## 3. Pillars (each one says what it rules OUT)
 Pillars are the filter for every idea (God of War used three: combat, father/son, exploration). Refined from the 12/07 draft:
 
-1. **Read it, beat it.** Every attack can be read and answered by skill.
+**Status: NOT confirmed.** Dan (12/08): pillars must be shared by every player, not one class's identity.
+Parry belongs to Mirror and Luck to Fortune unless they are later made shared systems (undecided), so
+those two are reworded below to only the parts every class already has.
+
+1. **Every attack is readable.** Enemy windups and ground warnings for everyone; dodge works for every class.
    *Rules out:* unavoidable damage, hidden mechanics, winning purely by out-leveling.
+   *Not implied:* a shared parry (Mirror's thing unless Dan decides otherwise).
 2. **Every star is a new world.** Each rift changes the look, enemies and one rule of play.
    *Rules out:* reskinned copy-paste zones.
-3. **Luck you can see and steer.** Loot, luck and star items are visible and partly under your control.
-   *Rules out:* invisible drop odds, pay-to-win, long dry streaks (bad-luck protection).
+3. **Loot worth chasing.** Every class gets rarities, drop beams, bad-luck protection and star items.
+   *Rules out:* invisible drop odds, pay-to-win, long dry streaks.
+   *Not implied:* a Luck meter for everyone (Fortune's thing unless Dan decides otherwise).
 4. **Together, privately.** Built for your invited circle, not strangers.
    *Rules out:* global markets, PvP ladders, public matchmaking (in release 1).
 
