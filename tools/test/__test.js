@@ -94,7 +94,7 @@
         g.fillStyle = '#3a3f4a'; g.fillRect(0, 0, grid.width, grid.height);
         const h = grid.height, w = h * im.width / im.height;
         g.drawImage(im, 0, 0, w, h);
-        g.drawImage(im, 330, 380, 420, 420 * grid.height / (grid.width - w), w, 0, grid.width - w, grid.height);
+        g.drawImage(im, +(params.get('zx') || 330), +(params.get('zy') || 380), 420, 420 * grid.height / (grid.width - w), w, 0, grid.width - w, grid.height);
         grid.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;z-index:50';
         document.body.appendChild(grid);
         window.__stop = true;

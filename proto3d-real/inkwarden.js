@@ -8,7 +8,8 @@ import * as THREE from 'three';
 // crop of the 1512 x 2016 photo around the figure, and the landmarks used to bend it (photo pixels)
 const SRC = { x: 240, y: 200, w: 1050, h: 1660 };
 const SKETCH = { shoulderL: [445, 640], shoulderR: [1055, 630], armInL: 528, armInR: 990, neck: [735, 560], hip: 1000,
-  mask: [722, 395, 125, 145], eyes: [[658, 414], [800, 410]], eyeR: 26 };
+  mask: [722, 395, 125, 145], eyes: [[658, 414], [800, 410]], eyeR: 26,
+  gaps: [[545, 870], [1010, 880]] };   // the two oval openings between the arms and the body (fully enclosed by lines)
 const HEIGHT = 4.7;                                  // world units, horn tip to toe
 const WIDTH = HEIGHT * SRC.w / SRC.h;
 // photo pixels -> world units on the plane (feet at y = 0, centered on x = 0)
@@ -111,14 +112,54 @@ function cleanDrawing(img) {
   };
   for (let x = 0; x < W; x++) { push(x, 0); push(x, H - 1); }
   for (let y = 0; y < H; y++) { push(0, y); push(W - 1, y); }
-  while (stack.length) {
-    const i = stack.pop();
-    const x = i % W;
-    const y = (i / W) | 0;
-    if (x > 0) push(x - 1, y);
-    if (x < W - 1) push(x + 1, y);
-    if (y > 0) push(x, y - 1);
-    if (y < H - 1) push(x, y + 1);
+  const flood = () => {
+    while (stack.length) {
+      const i = stack.pop();
+      const x = i % W;
+      const y = (i / W) | 0;
+      if (x > 0) push(x - 1, y);
+      if (x < W - 1) push(x + 1, y);
+      if (y > 0) push(x, y - 1);
+      if (y < H - 1) push(x, y + 1);
+    }
+  };
+  flood();
+  // the two arm gaps are see-through too, but fully enclosed by lines, so no flood from the border reaches them.
+  // Near each marked spot, find the enclosed pockets of paper and clear the one that is gap-sized (never a big
+  // body region like the torso, which is also enclosed paper).
+  const label = new Int32Array(N);
+  const pocket = (sx, sy) => {   // size and pixels of the enclosed region containing (sx, sy)
+    const id = sy * W + sx;
+    const px = [id];
+    label[id] = 1;
+    for (let k = 0; k < px.length && px.length < 40000; k++) {
+      const i = px[k];
+      const x = i % W;
+      const y = (i / W) | 0;
+      for (const j of [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, y > 0 ? i - W : -1, y < H - 1 ? i + W : -1]) {
+        if (j >= 0 && !label[j] && !wall[j] && !outside[j]) {
+          label[j] = 1;
+          px.push(j);
+        }
+      }
+    }
+    return px;
+  };
+  for (const [gx, gy] of SKETCH.gaps) {
+    const cx = Math.round((gx - SRC.x) * W / SRC.w);
+    const cy = Math.round((gy - SRC.y) * H / SRC.h);
+    let best = null;
+    for (let oy = -70; oy <= 70; oy += 6) for (let ox = -60; ox <= 60; ox += 6) {
+      const x = cx + ox;
+      const y = cy + oy;
+      const i = y * W + x;
+      if (x <= 0 || y <= 0 || x >= W || y >= H || wall[i] || outside[i] || label[i]) continue;
+      const px = pocket(x, y);
+      // an arm gap: a few thousand pixels; the torso or a thigh is tens of thousands
+      if (px.length >= 1500 && px.length < 30000 && (!best || Math.hypot(ox, oy) < best.d)) best = { px, d: Math.hypot(ox, oy) };
+    }
+    label.fill(0);
+    if (best) for (const i of best.px) outside[i] = 1;
   }
   const inside0 = new Uint8Array(N);
   for (let i = 0; i < N; i++) inside0[i] = outside[i] ? 0 : 1;
