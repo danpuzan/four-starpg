@@ -33,35 +33,56 @@ export const NPCS = [
 
 // buildings from the building kit (art/hubkit.glb, made by tools/blender/hubkit.py); w x d = ground floor footprint
 export const KIT = {
-  house_A: { w: 7.0, d: 5.6 },   // two floors, chimney, hanging sign
-  house_B: { w: 6.0, d: 5.0 },   // two floors, steep roof
-  house_C: { w: 8.0, d: 5.6 },   // one floor, long, chimney
-  house_D: { w: 5.2, d: 5.4 },   // three floors, narrow and tall
+  house_A: { w: 7.0, d: 5.6 },   // two floors, chimney, hanging sign, balcony, plaster patches
+  house_B: { w: 6.0, d: 5.0 },   // two floors, steep sagging roof, outside stair on the right
+  house_C: { w: 8.0, d: 5.6 },   // one floor, long, chimney, lean-to shed on the left
+  house_D: { w: 5.2, d: 5.4 },   // three floors, narrow, tall, leaning
+  house_E: { w: 6.5, d: 5.2 },   // two floors, patched, sagging, leaning the other way
+  house_F: { w: 7.5, d: 6.0 },   // two floors, balcony, lean-to
+  house_G: { w: 5.6, d: 5.0 },   // two floors, steep, outside stair, sagging and leaning
+  house_H: { w: 6.8, d: 5.4 },   // three floors, balcony
 };
-// kind, centre, and the direction the front door faces (into the square). Each quadrant is an L of houses;
-// the gaps on the axes are the four streets to the portals.
+// kind, centre, the direction the front door faces (into the square), and `turn`: a few degrees off square, so the
+// streets bend a little and nothing lines up like a grid (12/09 review: "flat and symmetrical")
 export const BUILDINGS = [
   // north-west
-  { kind: 'house_A', at: [-7.8, -18.6], door: [0, 1] },
-  { kind: 'house_D', at: [-13.8, -18.4], door: [0, 1] },
-  { kind: 'house_B', at: [-18.4, -12.2], door: [1, 0] },
-  { kind: 'house_C', at: [-18.9, -5.4], door: [1, 0] },
+  { kind: 'house_A', at: [-7.6, -18.9], door: [0, 1], turn: 0.05 },
+  { kind: 'house_G', at: [-14.2, -19.6], door: [0, 1], turn: -0.08 },
+  { kind: 'house_E', at: [-19.2, -12.6], door: [1, 0], turn: 0.06 },
+  { kind: 'house_C', at: [-19.6, -5.2], door: [1, 0], turn: -0.04 },
   // north-east
-  { kind: 'house_B', at: [7.6, -18.3], door: [0, 1] },
-  { kind: 'house_C', at: [14.6, -18.7], door: [0, 1] },
-  { kind: 'house_D', at: [18.6, -11.6], door: [-1, 0] },
-  { kind: 'house_A', at: [18.9, -5.2], door: [-1, 0] },
+  { kind: 'house_B', at: [7.2, -18.2], door: [0, 1], turn: -0.06 },
+  { kind: 'house_F', at: [15.0, -20.4], door: [0, 1], turn: 0.1 },
+  { kind: 'house_D', at: [19.0, -11.0], door: [-1, 0], turn: -0.05 },
+  { kind: 'house_H', at: [19.8, -4.4], door: [-1, 0], turn: 0.07 },
   // south-east
-  { kind: 'house_C', at: [8.4, 18.6], door: [0, -1] },
-  { kind: 'house_A', at: [15.4, 18.6], door: [0, -1] },
-  { kind: 'house_B', at: [18.4, 11.8], door: [-1, 0] },
-  { kind: 'house_D', at: [18.6, 5.6], door: [-1, 0] },
+  { kind: 'house_C', at: [8.6, 19.4], door: [0, -1], turn: 0.04 },
+  { kind: 'house_E', at: [16.0, 18.4], door: [0, -1], turn: -0.12 },
+  { kind: 'house_G', at: [19.4, 11.2], door: [-1, 0], turn: 0.05 },
+  { kind: 'house_A', at: [19.9, 4.6], door: [-1, 0], turn: -0.03 },
   // south-west
-  { kind: 'house_D', at: [-7.2, 18.6], door: [0, -1] },
-  { kind: 'house_B', at: [-13.2, 18.3], door: [0, -1] },
-  { kind: 'house_A', at: [-18.9, 12.0], door: [1, 0] },
-  { kind: 'house_C', at: [-18.9, 5.0], door: [1, 0] },
+  { kind: 'house_H', at: [-7.4, 19.2], door: [0, -1], turn: -0.05 },
+  { kind: 'house_F', at: [-14.6, 19.8], door: [0, -1], turn: 0.09 },
+  { kind: 'house_B', at: [-19.6, 12.4], door: [1, 0], turn: -0.07 },
+  { kind: 'house_D', at: [-19.2, 5.8], door: [1, 0], turn: 0.04 },
 ];
+
+// the raised heart of the square (12/09 review: "flat"): a round terrace on a retaining wall, a step up from the
+// streets, with a flight of stairs toward each portal. The star dais, lamps and benches stand on it.
+export const TERRACE = { r: 7.6, h: 0.75, stairWidth: 3.2, run: 1.7 };
+
+// the skyline beyond the roofs: a town wall all round with towers, the observatory as the landmark, cliffs and firs
+export const SKYLINE = {
+  wallHalf: 29,                  // the wall is a square of this half-size around the centre
+  observatory: [12.5, -26.5],    // the star-tower: the town's landmark, seen over the north roofs from everywhere
+};
+
+// generic working spaces (Dan: their purpose gets decided later): a market row and a well
+export const STALLS = [
+  { at: [9.2, 6.6], face: -0.9, stripes: ['#7a5a2a', '#2a2438'] },
+  { at: [6.4, 10.0], face: -0.55, stripes: ['#2a4a3a', '#cfc3a6'] },
+];
+export const WELL = [-9.8, 8.8];
 
 // fire bowls on iron stands either side of each portal; one real light per portal (lights are costly in browsers)
 export const BRAZIERS = [
@@ -94,10 +115,15 @@ export const PROPS = [
   { id: 'potted_plant_01', at: [-14.6, 8.6], rot: 0, h: 1.1 },
   { id: 'potted_plant_01', at: [14.6, -8.6], rot: 0, h: 1.1 },
   { id: 'potted_plant_01', at: [-4.8, 14.8], rot: 0, h: 1.1 },
-  // benches around the star dais
-  { id: 'painted_wooden_bench', at: [0, 4.6], rot: 0, h: 0.9 },
-  { id: 'painted_wooden_bench', at: [-4.6, 0], rot: 1.57, h: 0.9 },
-  { id: 'painted_wooden_bench', at: [4.6, 0], rot: -1.57, h: 0.9 },
+  // benches around the star dais, up on the terrace
+  { id: 'painted_wooden_bench', at: [2.6, 4.6], rot: -0.5, h: 0.9, y: 0.75 },
+  { id: 'painted_wooden_bench', at: [-4.6, 2.4], rot: 1.1, h: 0.9, y: 0.75 },
+  { id: 'painted_wooden_bench', at: [4.8, -2.2], rot: -2.0, h: 0.9, y: 0.75 },
+  // the market row's goods
+  { id: 'old_military_crate', at: [10.6, 5.6], rot: 0.5, h: 0.55 },
+  { id: 'ceramic_pot', at: [9.0, 6.7], rot: 0, h: 0.3, y: 0.9 },
+  { id: 'jug_01', at: [6.3, 10.1], rot: 0, h: 0.3, y: 0.9 },
+  { id: 'planter_box_01', at: [-10.8, 10.4], rot: 0.4, h: 0.6 },
   // iron gates closing the corner alleys
   { id: 'large_iron_gate', at: [-16.2, -16.2], rot: 0.78, h: 3.2 },
   { id: 'large_iron_gate', at: [16.2, -16.2], rot: -0.78, h: 3.2 },

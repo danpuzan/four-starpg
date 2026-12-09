@@ -1356,7 +1356,7 @@ function start() {
   }
   // ---------- the hub town (hub.js, data/hub.js) and the portal home from this map ----------
   // The hub sits far east in the same world (no loading); portals fade out and move you between the two.
-  const hub = createHub({ scene, tex: { floor: TEX.brickFloor, wall: TEX.brickWall, roof: TEX.wall }, models, obstacles, occ });
+  const hub = createHub({ scene, tex: { floor: TEX.brickFloor, wall: TEX.brickWall, roof: TEX.wall, dirt: TEX.floor }, models, obstacles, occ });
   const homePortal = buildHomePortal({ scene, tex: { wall: TEX.brickWall }, obstacles });
   hub.adoptPortal(homePortal);
   // Dan 12/09: when the guardian falls, a rift portal home opens in its arena
@@ -1692,6 +1692,7 @@ function start() {
   // ---------- jump / duck / parry (defense.js) and the height cues over attackers (cues.js) ----------
   const defense = createDefense({
     scene, hero, time: () => gameTime, cooldowns: () => cooldowns, shared: () => SHARED_WORLD,
+    groundAt: p => (inHub(p) ? hub.groundAt(p) : 0),
     fx: {
       landDust: p => burst(p.x, 0.05, p.z, 6, DUST, { speed: 1.2, life: 0.4, size: 0.16, gravity: -0.5, up: 0.3 }),
       label: (p, y, text, color, big) => damageNumber(p.x, y, p.z, text, color, big),
@@ -1722,7 +1723,11 @@ function start() {
     const ndc = new THREE.Vector2((pointer.x / window.innerWidth) * 2 - 1, -(pointer.y / window.innerHeight) * 2 + 1);
     raycaster.setFromCamera(ndc, camera);
     const hit = new THREE.Vector3();
-    return raycaster.ray.intersectPlane(groundPlane, hit) ? hit : null;
+    if (!raycaster.ray.intersectPlane(groundPlane, hit)) return null;
+    // on raised ground (the hub's terrace), aim at its real height so clicks land where the cursor is
+    const h = inHub(hit) ? hub.groundAt(hit) : 0;
+    if (h > 0.01) raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -h), hit);
+    return hit;
   }
   renderer.domElement.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;

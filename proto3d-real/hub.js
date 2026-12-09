@@ -3,12 +3,18 @@
 // Layout and tuning: data/hub.js. main.js handles walking, the portals' travel and the shop / stash panels.
 import * as THREE from 'three';
 import { GLTFLoader } from '../lib3d/jsm/loaders/GLTFLoader.js';
+import { DRACOLoader } from '../lib3d/jsm/loaders/DRACOLoader.js';
 import { glowMat } from './gfx.js';
-import { HUB, PORTALS, NPCS, BUILDINGS, KIT, PROPS, LANTERNS, BRAZIERS, BANNERS, RUINS_HOME_PORTAL } from './data/hub.js';
+import { HUB, PORTALS, NPCS, BUILDINGS, KIT, PROPS, LANTERNS, BRAZIERS, BANNERS, RUINS_HOME_PORTAL, TERRACE, SKYLINE, STALLS, WELL }
+  from './data/hub.js';
 
 // the hub loads its own art in the background (its own loaders: main.js's loading manager starts the game when its
 // list is done, so nothing may be added to it later)
 const loader = new GLTFLoader();
+// the building kit is Draco-compressed (tools/blender/hubkit.py): 1.6 MB instead of ~14
+const draco = new DRACOLoader();
+draco.setDecoderPath('../lib3d/jsm/libs/draco/gltf/');
+loader.setDRACOLoader(draco);
 const texLoader = new THREE.TextureLoader();
 function pbr(name) {
   const set = {
@@ -67,6 +73,48 @@ const bannerTex = () => canvasTex(128, 300, (g, w, h) => {
   g.fill();
   g.clearRect(cx - 22, h - 26, 44, 26);   // swallowtail notch
   g.fillStyle = 'rgba(0,0,0,0)';
+});
+// a pool of window light: bright at the wall, fanning out and fading over the street
+const spillTex = () => canvasTex(64, 128, (g, w, h) => {
+  const gr = g.createRadialGradient(w / 2, 0, 2, w / 2, 0, h);
+  gr.addColorStop(0, 'rgba(255,255,255,1)');
+  gr.addColorStop(0.45, 'rgba(255,255,255,0.35)');
+  gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr;
+  g.fillRect(0, 0, w, h);
+});
+// ground decals drawn in code: cracks, fallen leaves, a soft blob for mud
+const crackTex = () => canvasTex(128, 128, (g, w) => {
+  g.strokeStyle = 'rgba(255,255,255,0.9)';
+  for (let k = 0; k < 3; k++) {
+    let x = w / 2;
+    let y = w / 2;
+    g.lineWidth = 2.2 - k * 0.5;
+    g.beginPath();
+    g.moveTo(x, y);
+    let a = Math.random() * 6.3;
+    for (let i = 0; i < 14; i++) {
+      a += (Math.random() - 0.5) * 1.1;
+      x += Math.cos(a) * 5;
+      y += Math.sin(a) * 5;
+      g.lineTo(x, y);
+    }
+    g.stroke();
+  }
+});
+const leavesTex = () => canvasTex(128, 128, (g, w) => {
+  for (let i = 0; i < 40; i++) {
+    const x = w / 2 + (Math.random() - 0.5) * w * 0.8 * Math.random();
+    const y = w / 2 + (Math.random() - 0.5) * w * 0.8 * Math.random();
+    g.fillStyle = ['#5a3a1a', '#6e4a20', '#3c2a14', '#7a5a28'][i % 4];
+    g.save();
+    g.translate(x, y);
+    g.rotate(Math.random() * 6.3);
+    g.beginPath();
+    g.ellipse(0, 0, 4 + Math.random() * 3, 2, 0, 0, Math.PI * 2);
+    g.fill();
+    g.restore();
+  }
 });
 // dark, soft-edged band: grime and damp where a wall meets the street
 const grimeTex = () => canvasTex(16, 64, (g, w, h) => {
@@ -378,7 +426,7 @@ export function createHub({ scene, tex, models, obstacles, occ }) {
       const [x, z] = abs(b.at);
       const o = piece(b.kind).clone();
       o.position.set(x, 0, z);
-      o.rotation.set(0, Math.atan2(b.door[0], b.door[1]), 0);   // the kit's fronts face +Z
+      o.rotation.set(0, Math.atan2(b.door[0], b.door[1]) + (b.turn || 0), 0);   // the kit's fronts face +Z; a little off square
       add(shadows(o));
       // the kit's markers: chimney tops get smoke, the lamps by each door get a small star
       o.updateMatrixWorld(true);
@@ -406,7 +454,50 @@ export function createHub({ scene, tex, models, obstacles, occ }) {
     archPiece = piece('portal_arch');
     archPiece.position.set(0, 0, 0);
     for (const p of archUsers) p.useArch(archPiece.clone());
+
+    // ---- the skyline (12/09 review: "no landmark or skyline"): a town wall all round with towers, and the
+    // observatory - a star-tower with an armillary sphere of light on top - over the north roofs ----
+    const seg = piece('wall_seg');
+    const tower = piece('wall_tower');
+    const W = SKYLINE.wallHalf;
+    for (const [sx, sz, ang] of [[0, -1, 0], [1, 0, -Math.PI / 2], [0, 1, Math.PI], [-1, 0, Math.PI / 2]]) {
+      for (let k = -W + 4; k < W - 2; k += 8) {
+        const o = seg.clone();
+        // along the side: k runs across, the wall stands at distance W, its walkway side facing the town
+        const x = sx ? sx * W : k;
+        const z = sz ? sz * W : k;
+        o.position.set(C.x + x, 0, C.z + z);
+        o.rotation.set(0, ang, 0);
+        add(shadows(o));
+      }
+    }
+    for (const [x, z] of [[-W, -W], [W, -W], [W, W], [-W, W], [0, -W], [W, 0], [0, W], [-W, 0]]) {
+      const o = tower.clone();
+      o.position.set(C.x + x, 0, C.z + z);
+      add(shadows(o));
+    }
+    const [ox, oz] = abs(SKYLINE.observatory);
+    const obs = piece('observatory').clone();
+    obs.position.set(ox, 0, oz);
+    add(shadows(obs));
+    // the armillary sphere: three slowly turning rings of starlight around a bright core, above the dome
+    armillary.position.set(ox, 22.2, oz);
+    add(armillary);
+    obstacles.push({ x: ox, z: oz, r: 4.0 });
   });
+  const armillary = new THREE.Group();
+  const ringMat = glowMat([1.6, 1.4, 0.9]);
+  const rings = [2.0, 1.6, 1.25].map((r, i) => {
+    const m = new THREE.Mesh(new THREE.TorusGeometry(r, 0.06, 6, 64), ringMat);
+    m.rotation.set(i * 0.9, i * 0.6, 0);
+    armillary.add(m);
+    return m;
+  });
+  armillary.add(new THREE.Mesh(new THREE.OctahedronGeometry(0.55), glowMat([2.6, 2.3, 1.6])));
+  const beacon = new THREE.Sprite(new THREE.SpriteMaterial({ map: softTex(), color: new THREE.Color(1.2, 1.0, 0.6), blending: THREE.AdditiveBlending,
+    transparent: true, depthWrite: false, toneMapped: false }));
+  beacon.scale.setScalar(7);
+  armillary.add(beacon);
 
   // ---- props (Poly Haven CC0): crates, barrels, planters, benches, iron gates ----
   const PROP_R = { Barrel_01: 0.45, Barrel_02: 0.45, old_military_crate: 0.5, WoodenTable_01: 0.8, planter_box_01: 0.6,
@@ -431,22 +522,106 @@ export function createHub({ scene, tex, models, obstacles, occ }) {
     });
   }
 
-  // ---- the star dais in the middle, with the statue and a floating star ----
+  // ---- the raised terrace at the heart of the square: a retaining wall, a paved top, stairs toward each portal ----
+  const T = TERRACE;
+  const TH = T.h;
+  const axes = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+  // how high the ground is at a world point: the terrace top, the stairs in between, the street elsewhere
+  function groundAt(p) {
+    const x = p.x - C.x;
+    const z = p.z - C.z;
+    const r = Math.hypot(x, z);
+    if (r <= T.r) return TH;
+    if (r >= T.r + T.run) return 0;
+    for (const [ax, az] of axes) {
+      const along = x * ax + z * az;
+      const across = Math.abs(x * az - z * ax);
+      if (along > 0 && across < T.stairWidth / 2) return TH * (1 - (r - T.r) / T.run);
+    }
+    return TH;   // under the wall itself (blocked anyway)
+  }
+  const stoneMat = wetten(new THREE.MeshStandardMaterial({ ...pbr('granite_wall'), color: 0x8e8c88, envMapIntensity: 0.25,
+    normalScale: new THREE.Vector2(1.4, 1.4) }), 'stone', { sheen: 0.25, puddles: 0 }, occ);
+  // the terrace is paved in old rounded cobbles (the scan), wet, with the same per-stone rain film as the street
+  const flagMapsT = pbr('cobblestone_floor_08');
+  const terraceTop = wetten(new THREE.MeshPhysicalMaterial({ ...flagMapsT, color: 0x6a665f, envMapIntensity: 0.2,
+    normalScale: new THREE.Vector2(2.0, 2.0), clearcoat: 0.5, clearcoatRoughness: 0.18, clearcoatNormalMap: flagMapsT.normalMap,
+    clearcoatNormalScale: new THREE.Vector2(1.6, 1.6) }), 'terrace', { sheen: 0.1, puddles: 0.35, scale: 0.5 });
+  const topGeo = new THREE.CircleGeometry(T.r + 0.1, 64);
+  { // UVs in metres (1.6 m tiles)
+    const pos = topGeo.attributes.position;
+    const uv = topGeo.attributes.uv;
+    for (let i = 0; i < pos.count; i++) uv.setXY(i, pos.getX(i) / 1.6, pos.getY(i) / 1.6);
+  }
+  const top = add(new THREE.Mesh(topGeo, terraceTop));
+  top.rotation.x = -Math.PI / 2;
+  top.position.set(C.x, TH, C.z);
+  top.receiveShadow = true;
+  // the retaining wall: arcs between the stair openings, with a coping of bigger stones
+  const gapAng = Math.asin((T.stairWidth / 2 + 0.15) / T.r);
+  const arcUV = (geo, len, h) => {
+    const uv = geo.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * len / 1.2, uv.getY(i) * h / 1.2);
+    return geo;
+  };
+  for (let q = 0; q < 4; q++) {
+    // three.js measures cylinder angles from +Z toward +X; the openings sit on the axes
+    const a0 = q * Math.PI / 2 + gapAng;
+    const len = Math.PI / 2 - gapAng * 2;
+    const face = add(new THREE.Mesh(arcUV(new THREE.CylinderGeometry(T.r + 0.15, T.r + 0.3, TH, 24, 1, true, a0, len), (T.r + 0.2) * len, TH), stoneMat));
+    face.position.set(C.x, TH / 2, C.z);
+    // the coping: an open band plus a flat ring on top (a closed cylinder slice would cap the whole terrace like a pie)
+    const coping = add(new THREE.Mesh(arcUV(new THREE.CylinderGeometry(T.r + 0.38, T.r + 0.38, 0.16, 24, 1, true, a0, len), (T.r + 0.4) * len, 0.16), stoneMat));
+    coping.position.set(C.x, TH + 0.06, C.z);
+    const capGeo = new THREE.RingGeometry(T.r - 0.05, T.r + 0.38, 24, 1, a0 - Math.PI / 2, len);   // cylinder angle a = ring angle + 90 deg
+    { const pos = capGeo.attributes.position; const uv = capGeo.attributes.uv; for (let i = 0; i < pos.count; i++) uv.setXY(i, pos.getX(i) / 1.2, pos.getY(i) / 1.2); }
+    const cap = add(new THREE.Mesh(capGeo, stoneMat));
+    cap.rotation.x = -Math.PI / 2;
+    cap.position.set(C.x, TH + 0.14, C.z);
+    cap.receiveShadow = true;
+    shadows(face);
+    shadows(coping);
+    // collisions along the wall, leaving the stair openings free
+    for (let a = a0; a <= a0 + len + 1e-3; a += 0.09) obstacles.push({ x: C.x + Math.sin(a) * (T.r + 0.25), z: C.z + Math.cos(a) * (T.r + 0.25), r: 0.4 });
+  }
+  // the stairs: worn stone steps down to the street, with low cheek walls
+  for (const [ax, az] of axes) {
+    const n = 5;
+    const ang = Math.atan2(ax, az);
+    for (let i = 0; i < n; i++) {
+      const h = TH * (1 - i / n);
+      const step = add(new THREE.Mesh(boxUV(new THREE.BoxGeometry(T.stairWidth, h, T.run / n + 0.02), T.stairWidth, h, T.run / n, 1.2), stoneMat));
+      const d = T.r + (i + 0.5) * (T.run / n);
+      step.position.set(C.x + ax * d, h / 2, C.z + az * d);
+      step.rotation.y = ang;
+      shadows(step);
+    }
+    for (const s of [-1, 1]) {
+      const cheek = add(new THREE.Mesh(boxUV(new THREE.BoxGeometry(0.4, TH + 0.25, T.run + 0.3), 0.4, TH + 0.25, T.run + 0.3, 1.2), stoneMat));
+      const side = [az * s, -ax * s];
+      cheek.position.set(C.x + ax * (T.r + T.run / 2) + side[0] * (T.stairWidth / 2 + 0.2), (TH + 0.25) / 2, C.z + az * (T.r + T.run / 2) + side[1] * (T.stairWidth / 2 + 0.2));
+      cheek.rotation.y = ang;
+      shadows(cheek);
+      obstacles.push({ x: cheek.position.x, z: cheek.position.z, r: 0.45 });
+    }
+  }
+
+  // ---- the star dais in the middle of the terrace, with the statue and a floating star ----
   const dais = add(new THREE.Mesh(new THREE.CylinderGeometry(2.8, 3.0, 0.5, 40), wall));
-  dais.position.set(C.x, 0.25, C.z);
+  dais.position.set(C.x, TH + 0.25, C.z);
   shadows(dais);
   obstacles.push({ x: C.x, z: C.z, r: 3.0 });
   if (models.gothic_statue) {
     const statue = fit(models.gothic_statue.clone(), 2.6);
     statue.position.x = C.x;
     statue.position.z = C.z;
-    statue.position.y += 0.5;
+    statue.position.y += 0.5 + TH;
     add(shadows(statue));
   }
   const star = add(new THREE.Mesh(new THREE.OctahedronGeometry(0.35), glowMat([2.2, 2.0, 1.4])));
-  star.position.set(C.x, 4.3, C.z);
+  star.position.set(C.x, 4.3 + TH, C.z);
   const starLight = new THREE.PointLight(0xcfd8ff, 1.4, 12, 2);
-  starLight.position.set(C.x, 4.2, C.z);
+  starLight.position.set(C.x, 4.2 + TH, C.z);
   group.add(starLight);
 
   // ---- star lamps (Dan 12/09): a street lamp taken apart - an iron post with an open cage, a star of light where the
@@ -471,7 +646,7 @@ export function createHub({ scene, tex, models, obstacles, occ }) {
   LANTERNS.forEach((at, i) => {
     const [x, z] = abs(at);
     const lamp = new THREE.Group();
-    lamp.position.set(x, 0, z);
+    lamp.position.set(x, groundAt({ x, z }), z);
     add(lamp);
     const base = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 0.35, 10), iron);
     base.position.y = 0.17;
@@ -510,7 +685,7 @@ export function createHub({ scene, tex, models, obstacles, occ }) {
     let light = null;
     if (i < 2) {
       light = new THREE.PointLight(0xffd59a, 1.6, 11, 2);
-      light.position.set(x, 3.05, z);
+      light.position.set(x, 3.05 + lamp.position.y, z);
       group.add(light);
     }
     lamps.push({ star, cap, halo, light, seed: i * 1.7 });
@@ -543,6 +718,15 @@ export function createHub({ scene, tex, models, obstacles, occ }) {
       const [x2, z2] = abs(BRAZIERS[i + 1]);
       const l = new THREE.PointLight(0xff9a4a, 2.0, 12, 2);
       l.position.set((x + x2) / 2, 1.6, (z + z2) / 2);
+      if (i === 0) {
+        // the north portal's fire throws real shadows across the street, like the torches in PoE's towns; one light
+        // only (a shadow-casting point light renders the scene six more times)
+        l.position.set(x + (x2 - x) * 0.15, 1.9, z + (z2 - z) * 0.15 + 0.6);
+        l.castShadow = true;
+        l.shadow.mapSize.set(512, 512);
+        l.shadow.bias = -0.002;
+        l.shadow.radius = 2;
+      }
       group.add(l);
       lamps.push({ light: l, fire: true, seed: i * 3.1 });
     }
@@ -574,15 +758,29 @@ export function createHub({ scene, tex, models, obstacles, occ }) {
   const flagMat = wetten(new THREE.MeshStandardMaterial({ ...flagMaps, color: 0x7c7974, envMapIntensity: 0.25,
     normalScale: new THREE.Vector2(1.6, 1.6) }), 'flags', { sheen: 0.25, puddles: 0.35, scale: 0.6 });
   const rocks = ['rock_moss_set_01', 'rock_moss_set_02', 'boulder_01'].filter(id => models[id]);
+  // light from the windows and doors spilling out onto the wet street (12/09 review): soft warm pools, additive
+  const spillMat = new THREE.MeshBasicMaterial({ map: spillTex(), color: new THREE.Color(1.0, 0.62, 0.3), transparent: true, opacity: 0.55,
+    blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
   for (const b of BUILDINGS) {
     const [x, z] = abs(b.at);
     const k = KIT[b.kind];
-    const [dx, dz] = b.door;
+    const ang = Math.atan2(b.door[0], b.door[1]) + (b.turn || 0);
+    const dx = Math.sin(ang);
+    const dz = Math.cos(ang);
     const front = k.d / 2;
     const along = k.w + 1.4;
     const walk = 1.7;
-    const ang = Math.atan2(dx, dz);
     const at = (dist, y) => new THREE.Vector3(x + dx * dist, y, z + dz * dist);
+    {
+      const side = new THREE.Vector3(Math.cos(ang), 0, -Math.sin(ang));
+      const lights = [0];   // the door, then the ground-floor windows the kit puts either side of it
+      for (const wx of [-k.w / 2 + 1.35, k.w / 2 - 1.35]) if (Math.abs(wx) > 1.4) lights.push(wx);
+      for (const lx of lights) {
+        const s = add(new THREE.Mesh(new THREE.PlaneGeometry(lx ? 1.8 : 2.2, 3.2), spillMat));
+        s.rotation.set(-Math.PI / 2, 0, ang);
+        s.position.copy(at(front + 1.55, 0.175)).addScaledVector(side, lx);
+      }
+    }
     const slab = add(new THREE.Mesh(boxUV(new THREE.BoxGeometry(along, 0.16, walk), along, 0.16, walk, 1.6), flagMat));
     slab.rotation.y = ang;
     slab.position.copy(at(front + walk / 2, 0.08));
@@ -605,6 +803,133 @@ export function createHub({ scene, tex, models, obstacles, occ }) {
         add(shadows(r));
       }
     }
+  }
+
+  // ---- the street's own story (12/09 review: "ground transitions"): gutters along the kerbs with iron grates,
+  // mud where the paving gives out at the corners, weeds in the cracks, cracks, leaves, cart ruts up the north street ----
+  {
+    const ironDark = new THREE.MeshStandardMaterial({ color: 0x101014, metalness: 0.7, roughness: 0.45 });
+    const gutter = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.5, depthWrite: false });
+    for (const b of BUILDINGS) {
+      const [x, z] = abs(b.at);
+      const k = KIT[b.kind];
+      const ang = Math.atan2(b.door[0], b.door[1]) + (b.turn || 0);
+      const dx = Math.sin(ang);
+      const dz = Math.cos(ang);
+      const d = k.d / 2 + 1.7 + 0.5;
+      const g = add(new THREE.Mesh(new THREE.PlaneGeometry(k.w + 1.4, 0.32), gutter));
+      g.rotation.set(-Math.PI / 2, 0, ang);
+      g.position.set(x + dx * d, 0.015, z + dz * d);
+      const side = new THREE.Vector3(Math.cos(ang), 0, -Math.sin(ang));
+      const grate = add(new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.03, 0.3), ironDark));
+      grate.rotation.y = ang;
+      grate.position.set(x + dx * d, 0.02, z + dz * d).addScaledVector(side, (k.w / 2) * 0.6);
+    }
+    const decal = (tex, x, z, size, opacity, color = 0x000000, blending = THREE.NormalBlending) => {
+      const m = add(new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshBasicMaterial({ map: color === null ? tex : null,
+        alphaMap: color === null ? null : tex, color: color === null ? 0xffffff : color, transparent: true, opacity, depthWrite: false, blending })));
+      m.rotation.set(-Math.PI / 2, 0, Math.random() * 6.3);
+      m.position.set(C.x + x, 0.014 + Math.random() * 0.004, C.z + z);
+      return m;
+    };
+    // mud: the scanned forest floor showing through where the street is worn, in the corners and along the walls
+    const mudMat = new THREE.MeshStandardMaterial({ ...tex.dirt, color: 0x5a5046, transparent: true, alphaMap: softTex(), depthWrite: false, roughness: 0.85 });
+    for (const [x, z, s] of [[-12.5, -11.5, 5], [12.2, -12.2, 4.4], [12.8, 12.4, 5.2], [-12.0, 12.8, 4.6], [-15.5, 0.5, 3.4], [15.2, -1.2, 3], [-3.5, -13.5, 2.6], [10.4, 15.6, 3]]) {
+      const m = add(new THREE.Mesh(new THREE.PlaneGeometry(s, s * 0.8), mudMat));
+      m.rotation.set(-Math.PI / 2, 0, Math.random() * 6.3);
+      m.position.set(C.x + x, 0.011, C.z + z);
+    }
+    const crack = crackTex();
+    for (let i = 0; i < 22; i++) {
+      const a = Math.random() * 6.3;
+      const r = 9 + Math.random() * 6;
+      decal(crack, Math.cos(a) * r, Math.sin(a) * r, 1.2 + Math.random() * 1.6, 0.55);
+    }
+    const leaves = leavesTex();
+    for (let i = 0; i < 16; i++) {
+      const a = Math.random() * 6.3;
+      const r = 10 + Math.random() * 5;
+      decal(leaves, Math.cos(a) * r, Math.sin(a) * r, 1.2 + Math.random() * 1.2, 0.9, null);
+    }
+    // cart ruts worn into the north street, from the terrace stairs to the portal
+    for (const s of [-1, 1]) {
+      const rut = add(new THREE.Mesh(new THREE.PlaneGeometry(0.28, 5.2), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true,
+        opacity: 0.28, depthWrite: false })));
+      rut.rotation.x = -Math.PI / 2;
+      rut.position.set(C.x + s * 0.75, 0.016, C.z - 12.0);
+    }
+    // weeds and ferns in the cracks along the kerbs and at the foot of the terrace wall
+    const weeds = ['fern_02', 'shrub_02'].filter(id => models[id]);
+    if (weeds.length) {
+      for (let i = 0; i < 26; i++) {
+        const a = Math.random() * 6.3;
+        const r = i < 10 ? T.r + 0.55 : 12.5 + Math.random() * 2.5;
+        const x = C.x + Math.cos(a) * r;
+        const z = C.z + Math.sin(a) * r;
+        if (Math.abs(Math.cos(a)) > 0.93 || Math.abs(Math.sin(a)) > 0.93) continue;   // not on the stairs or in the portal streets
+        const w = fit(models[weeds[i % weeds.length]].clone(), 0.25 + Math.random() * 0.25);
+        w.scale.multiplyScalar(0.35);
+        w.position.x = x;
+        w.position.z = z;
+        w.rotation.y = Math.random() * 6.3;
+        add(w);
+      }
+    }
+  }
+
+  // ---- generic working spaces (purpose to be decided): a market row and a well ----
+  const stallWood = new THREE.MeshStandardMaterial({ ...pbr('brown_planks_05'), color: 0x8a7462, roughness: 0.85 });
+  for (const s of STALLS) {
+    const [x, z] = abs(s.at);
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    g.rotation.y = s.face;
+    const counter = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.9, 0.9), stallWood);
+    counter.position.y = 0.45;
+    g.add(counter);
+    for (const sx of [-1.15, 1.15]) {
+      for (const sz of [-0.4, 0.9]) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, sz > 0 ? 2.0 : 2.5, 6), stallWood);
+        post.position.set(sx, (sz > 0 ? 2.0 : 2.5) / 2, sz);
+        g.add(post);
+      }
+    }
+    const aw = new THREE.Mesh(new THREE.PlaneGeometry(2.7, 1.6, 6, 3), new THREE.MeshStandardMaterial({
+      map: canvasTex(64, 64, (c, w) => { for (let i = 0; i < 8; i++) { c.fillStyle = s.stripes[i % 2]; c.fillRect(i * w / 8, 0, w / 8, w); } }),
+      roughness: 0.95, side: THREE.DoubleSide, envMapIntensity: 0.2 }));
+    aw.rotation.x = -Math.PI / 2 + 0.32;
+    aw.position.set(0, 2.25, 0.25);
+    g.add(aw);
+    add(shadows(g));
+    obstacles.push({ x, z, r: 1.2 });
+  }
+  {
+    const [x, z] = abs(WELL);
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    const ring = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.15, 0.85, 20, 1, true), stoneMat);
+    ring.position.y = 0.42;
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.13, 8, 24), stoneMat);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.y = 0.86;
+    const water = new THREE.Mesh(new THREE.CircleGeometry(1.0, 24), new THREE.MeshStandardMaterial({ color: 0x05080c, roughness: 0.05, metalness: 0.2 }));
+    water.rotation.x = -Math.PI / 2;
+    water.position.y = 0.45;
+    g.add(ring, rim, water);
+    for (const s of [-1, 1]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.3, 0.16), stallWood);
+      post.position.set(s * 1.0, 1.15, 0);
+      g.add(post);
+    }
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 2.3, 8), stallWood);
+    beam.rotation.z = Math.PI / 2;
+    beam.position.y = 2.15;
+    const hood = new THREE.Mesh(new THREE.ConeGeometry(1.5, 0.9, 4), new THREE.MeshStandardMaterial({ ...pbr('grey_roof_tiles'), color: 0x5f646d }));
+    hood.rotation.y = Math.PI / 4;
+    hood.position.y = 2.75;
+    g.add(beam, hood);
+    add(shadows(g));
+    obstacles.push({ x, z, r: 1.3 });
   }
 
   // ---- chimney smoke and fire: soft sprites rising and fading ----
@@ -679,10 +1004,13 @@ export function createHub({ scene, tex, models, obstacles, occ }) {
     bounds: { minX: C.x - HUB.half, maxX: C.x + HUB.half, minZ: C.z - HUB.half, maxZ: C.z + HUB.half },
     spawn: { x: C.x + HUB.spawn.x, z: C.z + HUB.spawn.z },
     contains: p => Math.abs(p.x - C.x) < HUB.half + 30 && Math.abs(p.z - C.z) < HUB.half + 30,
+    groundAt,
     update(dt, t) {
       for (const p of portals) p.update(t);
       star.rotation.y += dt * 0.7;
-      star.position.y = 4.3 + Math.sin(t * 1.3) * 0.12;
+      star.position.y = 4.3 + TH + Math.sin(t * 1.3) * 0.12;
+      rings.forEach((r, i) => { r.rotation.x += dt * (0.12 + i * 0.07); r.rotation.y += dt * (0.09 - i * 0.03); });
+      beacon.material.opacity = 0.75 + Math.sin(t * 0.8) * 0.15;
       // star lamps: the star turns and breathes, the cap floats up and down above it, out of step with its neighbours
       for (const l of lamps) {
         if (l.star) {

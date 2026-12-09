@@ -105,7 +105,9 @@ export function createDefense(g) {
     },
     update(dt, now) {
       const h = jumpHeight(now);
-      hero.holder.position.y = h;
+      const ground = g.groundAt ? g.groundAt(hero.holder.position) : 0;   // terraces and stairs
+      hero.holder.position.y = ground + h;
+      jumpShadow.position.y = ground + 0.03;
       jumpShadow.position.x = hero.holder.position.x;
       jumpShadow.position.z = hero.holder.position.z;
       jumpShadow.material.opacity = h > 0.01 ? 0.45 * (1 - h / (JUMP.height * 1.6)) : 0;
