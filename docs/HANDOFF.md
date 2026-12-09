@@ -56,3 +56,10 @@ Warden (3D / Graphic ink 3D), quality, look, camera. URL params: `?class= &fx= &
 - Lighting + post-processing pass (baked light, contact shadows, light shafts, color grading, anti-aliasing) with a before/after toggle.
 - Real hero model (VRoid or Blender + Mixamo), with the procedural lean/bank/look layers already written.
 - Open design questions: see the bottom of `DESIGN.md` and section 0 of `GAME-PLAN.md`.
+
+## Dan's PC setup (12/09)
+- Installed: Git for Windows, Claude Code (`irm https://claude.ai/install.ps1 | iex`, normal PowerShell, not admin). Repo cloned to `C:\Projects\four-starpg`.
+- `start-claude.bat`: `cd /d C:\Projects\four-starpg`, `claude`, `pause`. If `claude` is not recognized, sign out/in or use `%USERPROFILE%\.local\bin\claude.exe`.
+- To see PC sessions in the Desktop app's Recents, add `"remoteControlAtStartup": true` to `%USERPROFILE%\.claude\settings.json`.
+- Model sources (Dan's art, private) live on the VM at `C:\Projects\models\`; copy them over. Blender scripts: tools/blender/ (smokeboss.py, retarget_wraith.py, slime.py).
+- Testing: the VM has no GPU, so slime/wraith skinned physical materials can't be checked headless there. After a push, Ctrl+Shift+R (Pages caches 10 min).
