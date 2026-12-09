@@ -15,6 +15,7 @@ import { FullScreenQuad } from '../lib3d/jsm/postprocessing/Pass.js';
 import * as Loot from './loot.js';
 import { createSpells, CLASSES } from './spells.js';
 import { createInkWarden } from './inkwarden.js';
+import { createSmokeBoss } from './smokeboss.js';
 import { inkMaterial, outlineMaterial, inkify } from './inkstyle.js';
 import { createMocapHero, SOLDIER } from './mocaphero.js';
 
@@ -2837,14 +2838,17 @@ function start() {
     [ragMat, inkMaterial({ light: 0x5a4c40, cut: 0.6 })],
     [ironMat, inkMaterial({ light: 0x7a7880, cut: 0.6 })],
   ]), OUTLINE);
+  // Dan's smoke wraith (AI model from his drawing), hovering on live smoke (Warden: Smoke wraith, or ?warden=smoke)
+  const smokeBoss = createSmokeBoss({ scene, boss, camera });
   function setWarden(mode) {
     inkWarden.visible = mode === 'ink';
-    boss.body.visible = mode !== 'ink';
+    smokeBoss.visible = mode === 'smoke';
+    boss.body.visible = mode !== 'ink' && mode !== 'smoke';
     graphicWarden.set(mode === 'graphic');
     document.querySelectorAll('[data-warden]').forEach(b => b.classList.toggle('on', b.dataset.warden === mode));
   }
   document.querySelectorAll('[data-warden]').forEach(b => b.addEventListener('click', () => setWarden(b.dataset.warden)));
-  setWarden(['ink', 'graphic'].includes(params.get('warden')) ? params.get('warden') : '3d');
+  setWarden(['ink', 'graphic', 'smoke'].includes(params.get('warden')) ? params.get('warden') : '3d');
   // turn the pose numbers into joint angles. The legs are solved so the feet stay planted: the hips sit
   // exactly as high as the bent legs reach.
   const THIGH = 1.0;
@@ -3148,6 +3152,7 @@ function start() {
     for (const key in pose) pose[key] = THREE.MathUtils.lerp(pose[key], target[key] ?? 0, k);
     poseBoss(now, walking);
     inkWarden.update(now, walking, pose);
+    smokeBoss.update(dt, now, walking, pose, hero.holder.position);
     inkSkin.uniforms.uFlash.value = Math.min(1, boss.pulse) * 0.5;
 
     // the stolen starlight in its chest pulses brighter as it fights; in phase 2 the cracks and eyes burn red
@@ -3675,7 +3680,7 @@ function start() {
   }
   window.addEventListener('resize', onResize);
 
-  window.proto = { setSpellLook, inkWarden, hero, enemies, boss, quest, player, setClass, spells, stats: () => stats, gainXp, dropItem, toggleInventory, refreshStats, useSkill, pointer, camera, setPreset, setLook, setQuality, renderer, obstacles,
+  window.proto = { setSpellLook, inkWarden, smokeBoss, hero, enemies, boss, quest, player, setClass, spells, stats: () => stats, gainXp, dropItem, toggleInventory, refreshStats, useSkill, pointer, camera, setPreset, setLook, setQuality, renderer, obstacles,
     talk: talkToLumen, advance: () => dialog && advanceDialog(), cam, now: () => clock.elapsedTime,
     sizes: () => Object.fromEntries(MODEL_IDS.map(id => [id, modelSize(id).size.toArray().map(v => +v.toFixed(2))])),
     moveTo: (x, z) => { hero.target = new THREE.Vector3(x, 0, z); },

@@ -191,7 +191,30 @@
         log('DONE');
         return;
       }
-      if (params.get('part') === 'd') {
+      if (params.get('part') === 'w') {
+        // the Warden's body in the fight, framed whole: waiting, then an attack windup and strike
+        p.setLook('hybrid');
+        p.quest.stage = 3;
+        p.teleport(+(params.get('hx') || 0), +(params.get('hz') || -30));
+        p.boss.state = 'fight';
+        p.boss.nextAttack = 1e9;
+        p.cam.dist = +(params.get('dist') || 13);
+        p.cam.pitch = +(params.get('pitch') || 16);
+        await wait(2500);
+        p.hero.hp = 100;
+        log('boss pos ' + p.boss.root.position.toArray().map(v => v.toFixed(2)) + ' veils ' + p.smokeBoss.group.children.length);
+        snap('fight idle');
+        await wait(700);
+        snap('fight idle b');
+        p.boss.nextAttack = 0;
+        await wait(450);
+        p.hero.hp = 100;
+        snap('attack ' + (p.boss.attack && p.boss.attack.kind));
+        await wait(450);
+        p.hero.hp = 100;
+        snap('attack later');
+      } else
+if (params.get('part') === 'd') {
         // close-ups of the Warden: asleep, the intro roar, the fight stance, a slam windup
         p.setLook('hybrid');
         p.teleport(0, -36.5);
