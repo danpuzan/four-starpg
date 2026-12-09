@@ -47,6 +47,24 @@ function puddleGeometry() {
   return parts;
 }
 
+// bounds of a skinned model as posed by its skeleton (sampled vertices, world space)
+function skinnedBox(model) {
+  model.updateMatrixWorld(true);
+  const box = new THREE.Box3();
+  const v = new THREE.Vector3();
+  model.traverse((o) => {
+    if (!o.isSkinnedMesh) return;
+    const pos = o.geometry.attributes.position;
+    for (let i = 0; i < pos.count; i += 17) {
+      v.fromBufferAttribute(pos, i);
+      o.boneTransform(i, v);
+      v.applyMatrix4(o.matrixWorld);
+      box.expandByPoint(v);
+    }
+  });
+  return box;
+}
+
 export function createSlimeMobs({ scene }) {
   let src = null;          // the loaded model + clips, cloned per mob
   const clips = {};
@@ -111,8 +129,10 @@ export function createSlimeMobs({ scene }) {
     if (!src) { waiting.add(e); if (!loading) load(); return; }
     if (mobs.has(e)) return;
     const model = cloneSkinned(src);
-    const box = new THREE.Box3().setFromObject(model);
-    const s = HEIGHT / Math.max(0.001, box.max.y - box.min.y);
+    // measure the body as the skeleton actually draws it: the Mixamo rig's bind matrices rescale the raw mesh
+    // (by 100x here), so the plain bounding box is badly wrong (Dan saw giant invisible slimes over the camera)
+    const box = skinnedBox(model);
+    const s = HEIGHT / Math.max(1e-6, box.max.y - box.min.y);
     model.scale.setScalar(s);
     model.position.y = -box.min.y * s;
     const holder = new THREE.Group();   // lets the death sink it without fighting the animation
@@ -139,10 +159,14 @@ export function createSlimeMobs({ scene }) {
       m.customProgramCacheKey = () => 'slime-wobble';
       o.material = m;
     });
-    // the shader works in the mesh's own units (Mixamo rigs are often in centimetres), so convert once
+    // the wobble works in the mesh's own units, so find how many metres one mesh unit ends up as
     let meshScale = 1;
-    model.updateMatrixWorld(true);
-    model.traverse((o) => { if (o.isSkinnedMesh) meshScale = new THREE.Vector3().setFromMatrixScale(o.matrixWorld).x; });
+    model.traverse((o) => {
+      if (!o.isSkinnedMesh) return;
+      o.geometry.computeBoundingBox();
+      const raw = o.geometry.boundingBox.max.y - o.geometry.boundingBox.min.y;
+      if (raw > 0) meshScale = HEIGHT / raw;
+    });
     const mixer = new THREE.AnimationMixer(model);
     const act = {};
     for (const name in clips) act[name] = mixer.clipAction(clips[name]);
