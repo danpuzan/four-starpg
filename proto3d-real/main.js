@@ -2377,7 +2377,10 @@ function start() {
     }
     const R = Loot.RARITIES[item.rarity];
     const b = Loot.BASES[item.base];
+    // rarity as a star count as well as a color (Dull 1 ... Celestial 5): ties loot to the stars theme, readable without color
+    const stars = '★'.repeat(item.rarity + 1) + '<span class="off">' + '★'.repeat(4 - item.rarity) + '</span>';
     let html = '<div class="tname" style="color:' + R.color + '">' + item.name + '</div>' +
+      '<div class="tstars" style="color:' + R.color + '">' + stars + '</div>' +
       '<div class="tsub">' + R.name + ' ' + Loot.SLOT_NAMES[b.slot] + ' · item level ' + item.ilvl + '</div>';
     for (const l of Loot.describe(item)) html += '<div class="t-' + l.kind + '">' + l.text + '</div>';
     if (el.dataset.bag !== undefined) {
@@ -3436,8 +3439,13 @@ function start() {
   let lastFirefly = 0;
   let lastGuide = 0;
   const trackerObj = document.querySelector('#tracker .obj');
-  const xpFill = document.querySelector('#xpbar .fill');
   const xpLvl = document.getElementById('lvl');
+  const moonHud = document.getElementById('moonHud');
+  const moonRing = document.getElementById('moonRing');
+  const moonShade = document.getElementById('moonShade');
+  const hpNow = document.getElementById('hpNow');
+  const hpMax = document.getElementById('hpMax');
+  const slotEls = [...document.querySelectorAll('.slot[data-skill]')];
   const lookTarget = new THREE.Vector3();
   const cineV = new THREE.Vector3();
 
@@ -3762,14 +3770,43 @@ function start() {
     moon.position.set(hp.x - 12, 24, hp.z - 14);   // shadows follow the hero so they stay crisp nearby
     moon.target.position.set(hp.x, 0, hp.z);
 
-    // HUD
-    document.getElementById('lifeFill').style.height = (hero.hp / stats.maxHp) * 100 + '%';
-    document.querySelectorAll('.slot[data-skill]').forEach((el) => {
+    // HUD (Waning Moon): the shadow covers the moon as life drops; the ring is XP; sockets sweep back to ready
+    const lifeK = THREE.MathUtils.clamp(hero.hp / stats.maxHp, 0, 1);
+    moonShade.style.transform = 'translateX(' + (lifeK * 104).toFixed(1) + '%)';
+    moonHud.classList.toggle('low', lifeK < 0.3 && !hero.dead);
+    hpNow.textContent = Math.max(0, Math.ceil(hero.hp));
+    hpMax.textContent = stats.maxHp;
+    slotEls.forEach((el) => {
       const k = el.dataset.skill;
-      el.querySelector('.cd').style.height = (Math.max(0, cooldowns[k] - now) / cdSpan[k]) * 100 + '%';
+      const cd = Math.max(0, cooldowns[k] - now) / cdSpan[k];
+      el.style.setProperty('--cd', cd.toFixed(3));
+      if (cd === 0 && el.dataset.cooling) {   // a short glint the moment a skill is ready again
+        delete el.dataset.cooling;
+        el.classList.remove('ready');
+        void el.offsetWidth;
+        el.classList.add('ready');
+      } else if (cd > 0) el.dataset.cooling = '1';
     });
-    xpFill.style.width = (player.level >= Loot.MAX_LEVEL ? 100 : player.xp / Loot.xpToNext(player.level) * 100) + '%';
+    moonRing.style.setProperty('--xp', (player.level >= Loot.MAX_LEVEL ? 1 : player.xp / Loot.xpToNext(player.level)).toFixed(3));
     xpLvl.textContent = player.level;
+  }
+
+  // the skill sockets sit on a shallow arc (highest in the middle), joined by a faint line like a constellation
+  function layoutSkills() {
+    const shown = [...document.querySelectorAll('.slot[data-skill]')].filter(el => el.style.display !== 'none');
+    const GAP = 66;
+    const SIZE = 50;
+    const LIFT = 18;
+    const hud = document.getElementById('hud');
+    hud.style.width = (shown.length - 1) * GAP + SIZE + 'px';
+    const pts = shown.map((el, i) => {
+      const x = i * GAP;
+      const y = shown.length > 1 ? Math.sin((i / (shown.length - 1)) * Math.PI) * LIFT : 0;
+      el.style.left = x + 'px';
+      el.style.bottom = y + 'px';
+      return (x + SIZE / 2) + ',' + (76 - y - SIZE / 2);
+    });
+    hud.querySelector('#hudLine polyline').setAttribute('points', pts.join(' '));
   }
 
   // ---------- class spells (spells.js) ----------
@@ -3862,6 +3899,7 @@ function start() {
       el.style.display = names[k] ? '' : 'none';
       el.querySelector('.name').textContent = names[k] || '';
     });
+    layoutSkills();
     luckEl.style.display = name === 'fortune' ? 'block' : 'none';
     document.getElementById('classInfo').innerHTML = '<b>' + def.name + ':</b> ' + def.blurb +
       (def.skills ? '<br>' + Object.entries(def.skills).map(([k, s]) => '<b>' + k.toUpperCase() + '</b> ' + s.name + ' <span class="small">(' + s.mix + ')</span>').join(' &middot; ') : '');

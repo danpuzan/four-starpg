@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Four-StaRPG The First Star</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Marcellus+SC&display=swap">
   <style>
     html, body {
       margin: 0;
@@ -97,57 +98,117 @@
     .dmg.big {
       font-size: 24px;
     }
-    #hud {
+    /* ---- HUD "Waning Moon" ---- */
+    :root {
+      --moon: #e9e4cf;
+      --starlight: #f1d98a;
+      --hudDark: #0c0d16;
+      --hudFace: "Marcellus SC", "Palatino Linotype", Georgia, serif;
+    }
+    #moonHud {
+      position: absolute;
+      left: 18px;
+      bottom: 22px;
+      width: 112px;
+      pointer-events: none;
+    }
+    #moonRing {   /* the XP ring: starlight fills clockwise */
+      width: 112px;
+      height: 112px;
+      box-sizing: border-box;
+      padding: 3px;
+      border-radius: 50%;
+      background: conic-gradient(var(--starlight) calc(var(--xp, 0) * 360deg), rgba(233, 228, 207, 0.14) 0);
+    }
+    #moonDisc {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border-radius: 50%;
+      overflow: hidden;
+      background: radial-gradient(circle at 38% 34%, #fbf7e8, #d7d1ba 55%, #a9a38d 100%);
+      box-shadow: 0 0 22px rgba(233, 228, 207, 0.3);
+    }
+    #moonShade {   /* slides in from the right as life drops, leaving a crescent */
+      position: absolute;
+      inset: -2%;
+      border-radius: 50%;
+      background: var(--hudDark);
+      transform: translateX(104%);
+      transition: transform 0.25s;
+      box-shadow: -8px 0 14px rgba(12, 13, 22, 0.9);
+    }
+    #moonHud.low #moonDisc { animation: lowLife 1.1s ease-in-out infinite; }
+    @keyframes lowLife { 50% { box-shadow: 0 0 26px rgba(232, 115, 95, 0.55); } }
+    /* placeholder portrait until Dan draws one: a hooded wanderer bust */
+    .bust { position: absolute; inset: 0; }
+    .bust i { position: absolute; display: block; }
+    .bust .hood { left: 24%; top: 14%; width: 52%; height: 62%; border-radius: 50% 50% 38% 38%; background: #8f8a77; }
+    .bust .face { left: 36%; top: 34%; width: 28%; height: 30%; border-radius: 45%; background: #2d2b26; }
+    .bust .eyes { left: 40%; top: 45%; width: 20%; height: 3%; background: linear-gradient(90deg, #cfe0ff 0 25%, transparent 25% 75%, #cfe0ff 75%); }
+    .bust .cloak { left: 6%; top: 62%; width: 88%; height: 50%; border-radius: 46% 46% 0 0; background: #7c776a; }
+    #lvl {
+      position: absolute;
+      right: -4px;
+      top: -2px;
+      width: 26px;
+      height: 26px;
+      line-height: 26px;
+      text-align: center;
+      font: 13px var(--hudFace);
+      color: var(--starlight);
+      background: var(--hudDark);
+      border: 1px solid var(--starlight);
+      border-radius: 50%;
+    }
+    #hpText {
+      margin-top: 4px;
+      text-align: center;
+      font: 13px var(--hudFace);
+      letter-spacing: 1px;
+      color: var(--moon);
+      text-shadow: 0 1px 3px #000;
+    }
+    #hud {   /* skills: star sockets on a shallow arc (placed by layoutSkills in main.js) */
       position: absolute;
       left: 50%;
-      bottom: 14px;
+      bottom: 30px;
       transform: translateX(-50%);
-      display: flex;
-      align-items: flex-end;
-      gap: 12px;
+      height: 76px;
     }
-    #life {
-      width: 70px;
-      height: 70px;
-      border-radius: 50%;
-      border: 1px solid #6a5f45;
-      background: #120607;
-      overflow: hidden;
-      position: relative;
-    }
-    #lifeFill {
+    #hudLine {
       position: absolute;
-      left: 0;
-      right: 0;
-      bottom: 0;
-      background: radial-gradient(circle at 40% 30%, #c4463a, #5a120d 70%);
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+      pointer-events: none;
     }
     .slot {
-      width: 46px;
-      height: 46px;
-      position: relative;
-      border: 1px solid #6a5f45;
-      background: rgba(12, 12, 20, 0.85);
+      width: 50px;
+      height: 50px;
+      position: absolute;
+      box-sizing: border-box;
+      border-radius: 50%;
+      border: 1px solid rgba(233, 228, 207, 0.55);
+      background: radial-gradient(circle at 50% 40%, #232742, #0e0f1a);
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 13px;
-      color: #d9c79b;
+      font: 17px var(--hudFace);
+      color: var(--moon);
     }
-    .slot .key {
+    .slot::after {   /* cooldown: a dial of shadow that sweeps back to ready */
+      content: "";
       position: absolute;
-      left: 3px;
-      top: 1px;
-      font-size: 10px;
-      color: #8a8678;
+      inset: -1px;
+      border-radius: 50%;
+      background: conic-gradient(rgba(5, 6, 12, 0.8) calc(var(--cd, 0) * 360deg), transparent 0);
+      pointer-events: none;
     }
-    .slot .cd {
-      position: absolute;
-      left: 0;
-      right: 0;
-      bottom: 0;
-      background: rgba(0, 0, 0, 0.72);
-    }
+    .slot .key { font: inherit; }
+    .slot.ready { animation: slotReady 0.35s ease-out; }
+    @keyframes slotReady { 40% { box-shadow: 0 0 14px rgba(241, 217, 138, 0.8); border-color: var(--starlight); } }
     #dialog {
       position: absolute;
       left: 50%;
@@ -178,11 +239,14 @@
       text-align: right;
     }
     /* level + xp bar, sits on top of the skill bar */
-    .slot .name {
-      font-size: 10px;
-      line-height: 1.1;
-      text-align: center;
-      padding: 0 2px;
+    .slot .name {   /* the skill's name under its socket */
+      position: absolute;
+      top: 100%;
+      margin-top: 3px;
+      font: 10px Georgia, serif;
+      color: #8d90a6;
+      white-space: nowrap;
+      text-shadow: 0 1px 2px #000;
     }
     #classInfo {
       margin-top: 4px;
@@ -192,7 +256,7 @@
       display: none;
       position: absolute;
       left: 50%;
-      bottom: 100px;
+      bottom: 132px;
       transform: translateX(-50%);
       width: min(200px, calc(100vw - 32px));
       height: 8px;
@@ -215,37 +279,6 @@
       font-size: 11px;
       letter-spacing: 1px;
       color: #d9c79b;
-    }
-    #xpbar {
-      position: absolute;
-      left: 50%;
-      bottom: 88px;
-      transform: translateX(-50%);
-      width: min(330px, calc(100vw - 32px));
-      height: 6px;
-      background: rgba(10, 10, 18, 0.85);
-      border: 1px solid #4a4436;
-      pointer-events: none;
-    }
-    #xpbar .fill {
-      height: 100%;
-      width: 0;
-      background: linear-gradient(90deg, #6d5bd0, #b9a8ff);
-      transition: width 0.3s;
-    }
-    #lvl {
-      position: absolute;
-      left: -30px;
-      top: -8px;
-      width: 22px;
-      height: 22px;
-      line-height: 22px;
-      text-align: center;
-      font-size: 12px;
-      color: #e8ddb8;
-      background: #14121c;
-      border: 1px solid #8a7a4e;
-      border-radius: 50%;
     }
     /* item names on the ground: colored by rarity, click to walk over and pick up */
     #labels {
@@ -410,32 +443,44 @@
       position: fixed;
       z-index: 20;
       max-width: 300px;
-      padding: 8px 10px;
-      background: rgba(6, 6, 12, 0.97);
-      border: 1px solid #6a5f45;
-      font-size: 12px;
+      padding: 11px 13px;
+      background: linear-gradient(#11131f, #0c0d16);
+      border: 1px solid rgba(233, 228, 207, 0.35);
+      outline: 1px solid rgba(233, 228, 207, 0.12);
+      outline-offset: 3px;
+      font-size: 13px;
       line-height: 1.45;
       pointer-events: none;
       display: none;
     }
-    #tip .tname { font-size: 14px; }
-    #tip .tsub { color: #8a8678; font-size: 11px; margin-bottom: 4px; }
-    #tip .t-implicit { color: #c9c4b6; border-bottom: 1px solid #2e2b26; padding-bottom: 2px; margin-bottom: 2px; }
-    #tip .t-affix { color: #9fb8ff; }
+    #tip .tname { font: 16px var(--hudFace); letter-spacing: 0.5px; }
+    #tip .tstars { letter-spacing: 2px; font-size: 12px; }
+    #tip .tstars .off { color: #34374a; }
+    #tip .tsub { color: #8d90a6; font-size: 11px; margin-bottom: 5px; }
+    #tip .t-implicit { color: #c9c4b6; border-bottom: 1px solid #262a3d; padding-bottom: 3px; margin-bottom: 3px; }
+    #tip .t-affix { color: #c9cce0; }
+    #tip .t-affix::before { content: "\2727  "; color: var(--starlight); font-size: 10px; }
     #tip .t-power { color: #ff9d57; font-style: italic; margin-top: 4px; }
     #tip .cmp { margin-top: 6px; color: #8a8678; }
     #tip .up { color: #7fd67a; }
     #tip .down { color: #e8735f; }
     #tip .thint { margin-top: 5px; color: #6d6a60; font-size: 10px; }
     #bagBtn {
-      align-self: center;
-      font-size: 11px;
+      right: 22px;
+      bottom: 30px;
+      width: 58px;
+      height: 58px;
+      flex-direction: column;
+      font-size: 12px;
+      letter-spacing: 1px;
+      cursor: pointer;
     }
+    #bagBtn .key { font-size: 10px; color: #8d90a6; }
     #prompt {
       cursor: pointer;
       position: absolute;
       left: 50%;
-      bottom: 100px;
+      bottom: 132px;
       transform: translateX(-50%);
       padding: 4px 12px;
       background: rgba(8, 9, 16, 0.75);
@@ -602,7 +647,6 @@
   <div id="dialog"><div class="who"></div><div class="text"></div><div class="hint">Click or press F to continue</div></div>
   <div id="labels"></div>
   <div id="luck"><div class="fill"></div><div class="label">LUCK <span class="val">0</span></div></div>
-  <div id="xpbar"><div class="fill"></div><div id="lvl">1</div></div>
   <div id="inv">
     <div class="ihead">INVENTORY <span>I / Esc: close &middot; click: equip &middot; right-click: salvage</span></div>
     <div class="cols">
@@ -611,16 +655,26 @@
     </div>
   </div>
   <div id="tip"></div>
-  <div id="hud">
-    <div id="life"><div id="lifeFill"></div></div>
-    <div class="slot" data-skill="q"><span class="key">Q</span><span class="name">Slash</span><div class="cd"></div></div>
-    <div class="slot" data-skill="w"><span class="key">W</span><span class="name">Bolt</span><div class="cd"></div></div>
-    <div class="slot" data-skill="e"><span class="key">E</span><span class="name">Dash</span><div class="cd"></div></div>
-    <div class="slot" data-skill="r"><span class="key">R</span><span class="name">Nova</span><div class="cd"></div></div>
-    <div class="slot" data-skill="t"><span class="key">T</span><span class="name"></span><div class="cd"></div></div>
-    <div class="slot" data-skill="g"><span class="key">G</span><span class="name"></span><div class="cd"></div></div>
-    <div class="slot" id="bagBtn"><span class="key">I</span>Bag</div>
+  <!-- HUD "Waning Moon" (Dan picked direction A, 12/09): the portrait sits in a moon; damage pulls a shadow across it,
+       the ring around it is XP; skills are star sockets on an arc; the Bag is its own socket -->
+  <div id="moonHud">
+    <div id="moonRing"><div id="moonDisc">
+      <div class="bust"><i class="hood"></i><i class="cloak"></i><i class="face"></i><i class="eyes"></i></div>
+      <div id="moonShade"></div>
+    </div></div>
+    <div id="lvl">1</div>
+    <div id="hpText"><span id="hpNow">0</span> / <span id="hpMax">0</span></div>
   </div>
+  <div id="hud">
+    <svg id="hudLine" aria-hidden="true"><polyline fill="none" stroke="rgba(233,228,207,0.25)" stroke-width="1"/></svg>
+    <div class="slot" data-skill="q"><span class="key">Q</span><span class="name">Slash</span></div>
+    <div class="slot" data-skill="w"><span class="key">W</span><span class="name">Bolt</span></div>
+    <div class="slot" data-skill="e"><span class="key">E</span><span class="name">Dash</span></div>
+    <div class="slot" data-skill="r"><span class="key">R</span><span class="name">Nova</span></div>
+    <div class="slot" data-skill="t"><span class="key">T</span><span class="name"></span></div>
+    <div class="slot" data-skill="g"><span class="key">G</span><span class="name"></span></div>
+  </div>
+  <div class="slot" id="bagBtn"><span class="key">I</span>BAG</div>
 
   <script type="importmap">
     { "imports": { "three": "../lib3d/three.module.js" } }
