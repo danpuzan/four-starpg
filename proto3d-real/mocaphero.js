@@ -223,6 +223,10 @@ export function createMocapHero({ holder, runSpeed, mats, url = XBOT, dressable 
       if (bones.Spine) bones.Spine.rotation.x += (anim.lean.x - 0.03 - 0.2 * w) * 0.9;   // only the start / stop rock
       if (bones.Neck) bones.Neck.rotation.y += anim.look.x;
       group.rotation.z = anim.bank.x;
+      // duck / jump from main.js: a rough squat and tuck until there are captured clips for them
+      const crouch = anim.crouch || 0;
+      group.scale.y = 1 - 0.28 * crouch - Math.min(0.12, (anim.air || 0) * 0.12);
+      if (bones.Spine) bones.Spine.rotation.x += 0.55 * crouch;
       // cape: lifts and streams back with speed, always ripples a little
       if (cape && mode === 'dressed') {
         sway += (w * 1.6 + Math.abs(anim.bank.x) * 2 - sway) * Math.min(1, dt * 4);

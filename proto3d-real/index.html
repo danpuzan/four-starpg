@@ -301,6 +301,48 @@
     .loot.r0 { border-color: #3d3a34 !important; font-size: 11px; }
     .loot.r3, .loot.r4 { font-size: 14px; font-weight: bold; box-shadow: 0 0 10px currentColor; }
     .loot.hover { background: rgba(26, 24, 38, 0.95); box-shadow: 0 0 8px currentColor; }
+    /* attack-height cue over an attacker: LOW Space / MID B / HIGH Z, plus the parry bar on parryable blows */
+    .hcue {
+      position: absolute;
+      transform: translate(-50%, -100%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      font: 11px var(--hudFace);
+      letter-spacing: 1px;
+      pointer-events: none;
+      text-shadow: 0 1px 3px #000, 0 0 6px #000;
+      white-space: nowrap;
+    }
+    .hcue b { font-size: 13px; }
+    .pbar {
+      position: relative;
+      width: 96px;
+      height: 8px;
+      background: rgba(8, 8, 14, 0.85);
+      border: 1px solid rgba(241, 217, 138, 0.6);
+    }
+    .pbar::after {   /* the centre notch: the blow lands when the marker reaches it */
+      content: "";
+      position: absolute;
+      left: 50%;
+      top: -4px;
+      bottom: -4px;
+      width: 2px;
+      margin-left: -1px;
+      background: #fff1c2;
+    }
+    .pbar .zone { position: absolute; top: 0; bottom: 0; background: rgba(241, 217, 138, 0.45); }
+    .pbar .mark {
+      position: absolute;
+      top: -3px;
+      bottom: -3px;
+      width: 4px;
+      margin-left: -2px;
+      background: #fff;
+      box-shadow: 0 0 6px #fff;
+    }
     /* picking up: a token of the item flies into the Bag, the Bag pulses, and a line slides in above it */
     .flyToken {
       position: absolute;
@@ -587,6 +629,7 @@
   <div id="panel">
     <h1>The First Star &mdash; quest test</h1>
     <div><b>Click / hold</b> to move &middot; <b>Q W R</b> (T G) class skills &middot; <b>E</b> dash &middot; <b>F</b> talk &middot; <b>I</b> inventory</div>
+    <div class="small">Attack heights: <b style="color:#ff7a4a">LOW</b> sweeps &rarr; <b>Space</b> jump &middot; <b style="color:#f1d98a">MID</b> &rarr; hold <b>B</b> block (tap B as the parry bar hits the centre to parry) &middot; <b style="color:#b48cff">HIGH</b> overheads &rarr; <b>Z</b> duck</div>
     <div class="small">Spells aim at the cursor. Wheel: zoom a little &middot; 1 / 2: look &middot; H: hide this panel.
       Enemies only notice you up close, and give up if you lead them far from home. Red shapes on the ground = an attack is coming: get out or dash (E) through it.</div>
     <div>Class:
