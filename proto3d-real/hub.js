@@ -84,7 +84,7 @@ const abs = ([x, z]) => [C.x + x, C.z + z];
 // nearly mirror-smooth, so the moon, the lanterns and the portals shine in them.
 // occ (optional): main.js's see-through uniforms; tall parts standing between the camera and the hero (south of him,
 // within ~9 m to either side) are dithered away, the same cutaway the forest uses, so houses never hide you
-function wetten(mat, key, { sheen = 0.35, puddles = 0.6, scale = 0.16 } = {}, occ = null) {
+function wetten(mat, key, { sheen = 0.35, puddles = 0.6, scale = 0.16, streaks = false } = {}, occ = null) {
   mat.customProgramCacheKey = () => 'wet-' + key + (occ ? '-cut' : '');
   mat.onBeforeCompile = (sh) => {
     if (occ) {
@@ -119,9 +119,14 @@ function wetten(mat, key, { sheen = 0.35, puddles = 0.6, scale = 0.16 } = {}, oc
       .replace('#include <map_fragment>', `#include <map_fragment>
         float puddle = smoothstep(${(1 - puddles * 0.5).toFixed(2)}, ${(1.22 - puddles * 0.5).toFixed(2)}, wetFbm(vWetPos.xz * ${scale.toFixed(3)}));
         puddle *= puddle;   // soft shores, no bright rim where the water starts
-        diffuseColor.rgb *= mix(0.78, 0.42, puddle);   // wet stone is darker, standing water darker still`)
+        diffuseColor.rgb *= mix(0.78, 0.42, puddle);   // wet stone is darker, standing water darker still
+        // each brick a shade different (noise at brick size), so a wall or street never reads as one flat colour
+        diffuseColor.rgb *= mix(0.88, 1.1, wetNoise(vec2(vWetPos.x + vWetPos.z, vWetPos.y * 2.2 + vWetPos.z * 0.7) * 3.4));
+        ${streaks ? `// rain streaks: darker, glossier runs down the wall
+        float streak = smoothstep(0.58, 0.85, wetNoise(vec2((vWetPos.x + vWetPos.z) * 5.5, vWetPos.y * 0.3)));
+        diffuseColor.rgb *= 1.0 - streak * 0.22;` : 'float streak = 0.0;'}`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        roughnessFactor = mix(roughnessFactor * (1.0 - ${sheen.toFixed(2)}), 0.04, puddle);`)
+        roughnessFactor = mix(roughnessFactor * (1.0 - ${sheen.toFixed(2)}) * (1.0 - streak * 0.3), 0.04, puddle);`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         normal = normalize(mix(normal, geometryNormal, puddle));   // water lies flat over the bricks`);
   };
@@ -193,8 +198,13 @@ function streetDetail(mat, repeat) {
         diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.5, 0.58, 0.42), mortar * 0.7 * (1.0 - patchy));
         diffuseColor.rgb *= mix(1.0, texture2D(aoStreet, pomUv).r, 0.8 * (1.0 - patchy));`)
       .replace('#include <normal_fragment_maps>', pom('normal_fragment_maps'))
+      .replace('#include <clearcoat_normal_fragment_maps>', pom('clearcoat_normal_fragment_maps'))
       .replace('#include <roughnessmap_fragment>', pom('roughnessmap_fragment') + `
-        roughnessFactor = mix(roughnessFactor, roughnessFactor * 0.55, mortar);   // the mortar holds the water`);
+        roughnessFactor = mix(roughnessFactor, roughnessFactor * 0.55, mortar);   // the mortar holds the water`)
+      // the water film: thicker and glassier in the mortar and puddles, a thin sheen on the brick tops
+      .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+        material.clearcoat *= mix(0.65, 1.0, max(mortar, puddle));
+        material.clearcoatRoughness = mix(material.clearcoatRoughness, 0.04, max(mortar * 0.6, puddle));`);
   };
 }
 
@@ -298,8 +308,11 @@ export function createHub({ scene, tex, models, obstacles, occ }) {
   // sky reflections kept low like the first map's (0.16) so the night stays dark; the wet floor a little more,
   // and its puddles reflect the lanterns and the portals through their low roughness
   // the stones themselves only slightly damp (an all-over sheen just mirrors the grey sky); the shine lives in the puddles
-  const ground = wetten(new THREE.MeshStandardMaterial({ ...floorMaps, color: 0x66625c, envMapIntensity: 0.22,
-    normalScale: new THREE.Vector2(2.2, 2.2) }), 'floor',
+  // rained on (Dan 12/09: "a slight rained-on shine to each brick"): a clear-coat water film over the stone that follows
+  // every brick's shape, so lamps and braziers glint off each one while the stone under it stays matte
+  const ground = wetten(new THREE.MeshPhysicalMaterial({ ...floorMaps, color: 0x66625c, envMapIntensity: 0.22,
+    normalScale: new THREE.Vector2(2.2, 2.2), clearcoat: 0.6, clearcoatRoughness: 0.16,
+    clearcoatNormalMap: floorMaps.normalMap, clearcoatNormalScale: new THREE.Vector2(1.8, 1.8) }), 'floor',
     { sheen: 0.1, puddles: 0.5, scale: 0.42 });
   const wallMaps = tex.wall;
   const wall = wetten(new THREE.MeshStandardMaterial({ ...wallMaps, envMapIntensity: 0.2, color: 0xa8a49e }), 'wall', { sheen: 0.2, puddles: 0.0 });
@@ -323,10 +336,13 @@ export function createHub({ scene, tex, models, obstacles, occ }) {
   // ---- buildings from the kit (art/hubkit.glb): brick ground floors on stone plinths, timber-framed plaster upper
   // floors, tiled wet roofs, framed windows, arched doors. The kit's parts carry material names; each gets a scanned,
   // wet material here, with the kit's grime (vertex colors) darkening the lower walls.
-  const kitMat = (maps, key, opts, extra = {}) => wetten(new THREE.MeshStandardMaterial({ ...maps, vertexColors: true,
-    envMapIntensity: 0.25, ...extra }), key, opts, occ);
+  const kitMat = (maps, key, opts, extra = {}, physical = false) => wetten(new (physical ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial)({
+    ...maps, vertexColors: true, envMapIntensity: 0.25, ...extra }), key, opts, occ);
+  const brickMaps = pbr('castle_brick_07');
   const kitMats = {
-    brick: kitMat(pbr('castle_brick_07'), 'kbrick', { sheen: 0.38, puddles: 0 }, { normalScale: new THREE.Vector2(1.7, 1.7), color: 0xb0aaa3 }),
+    // the brick walls get the same rain film, plus darker streaks where water runs down from ledges and sills
+    brick: kitMat(brickMaps, 'kbrick', { sheen: 0.3, puddles: 0, streaks: true }, { normalScale: new THREE.Vector2(1.9, 1.9), color: 0xb0aaa3,
+      clearcoat: 0.4, clearcoatRoughness: 0.24, clearcoatNormalMap: brickMaps.normalMap, clearcoatNormalScale: new THREE.Vector2(1.5, 1.5) }, true),
     granite: kitMat(pbr('granite_wall'), 'kgranite', { sheen: 0.3, puddles: 0 }, { normalScale: new THREE.Vector2(1.3, 1.3), color: 0xa8a6a2 }),
     plaster: kitMat(pbr('grey_plaster_02'), 'kplaster', { sheen: 0.12, puddles: 0 }, { color: 0xb9b2a6 }),
     timber: kitMat(pbr('dark_wooden_planks'), 'ktimber', { sheen: 0.2, puddles: 0 }, { color: 0x8a7a6a }),
