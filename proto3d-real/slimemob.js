@@ -159,14 +159,11 @@ export function createSlimeMobs({ scene }) {
       m.customProgramCacheKey = () => 'slime-wobble';
       o.material = m;
     });
-    // the wobble works in the mesh's own units, so find how many metres one mesh unit ends up as
+    // the wobble is added after skinning, in the mesh's local units (centimetres under the rig's 0.01 scale),
+    // so find how many metres one local unit ends up as
     let meshScale = 1;
-    model.traverse((o) => {
-      if (!o.isSkinnedMesh) return;
-      o.geometry.computeBoundingBox();
-      const raw = o.geometry.boundingBox.max.y - o.geometry.boundingBox.min.y;
-      if (raw > 0) meshScale = HEIGHT / raw;
-    });
+    model.updateMatrixWorld(true);
+    model.traverse((o) => { if (o.isSkinnedMesh) meshScale = new THREE.Vector3().setFromMatrixScale(o.matrixWorld).x; });
     const mixer = new THREE.AnimationMixer(model);
     const act = {};
     for (const name in clips) act[name] = mixer.clipAction(clips[name]);
