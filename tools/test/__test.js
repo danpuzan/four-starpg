@@ -191,6 +191,27 @@
         log('DONE');
         return;
       }
+      if (params.get('part') === 'g') {
+        // slime mobs: closing in / attacking, then dying into a puddle (kept short: skinned slimes are slow on the VM)
+        p.setLook('hybrid');
+        p.setMobs('slime');
+        const pack = p.enemies.filter(e => e.type === 'hollow' && e.pack === 'west');
+        const hold = () => { p.hero.hp = 100; };
+        p.teleport(-9.5, 21.5);
+        p.cam.dist = +(params.get('dist') || 7);
+        p.cam.pitch = +(params.get('pitch') || 22);
+        await wait(+(params.get('w1') || 1800));
+        hold();
+        snap('fight ' + pack.map(e => e.attack ? (e.attack.heavy ? 'H' : 's') : '-').join(''));
+        p.damageEnemy(pack[0], 9999);
+        log('t ' + p.now().toFixed(1));
+        await wait(+(params.get('w2') || 1500));
+        snap('falling');
+        await wait(+(params.get('w3') || 1800));
+        snap('puddle');
+        await wait(1500);
+        snap('melted');
+      } else
       if (params.get('part') === 'w') {
         // the Warden's body in the fight, framed whole: waiting, then an attack windup and strike
         p.setLook('hybrid');

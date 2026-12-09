@@ -16,6 +16,7 @@ import * as Loot from './loot.js';
 import { createSpells, CLASSES } from './spells.js';
 import { createInkWarden } from './inkwarden.js';
 import { createSmokeBoss } from './smokeboss.js';
+import { createSlimeMobs } from './slimemob.js';
 import { inkMaterial, outlineMaterial, inkify } from './inkstyle.js';
 import { createMocapHero, SOLDIER } from './mocaphero.js';
 
@@ -1376,6 +1377,15 @@ function start() {
   addEnemy('wisp', 13.5, 15.5, 'east');
   [[2.5, -19], [-2.2, -21.5]].forEach(([x, z]) => addEnemy('hollow', x, z, 'ravine'));
   const bossAdds = [[-7, -40], [7, -40]].map(([x, z]) => addEnemy('wisp', x, z, 'boss', true));
+  // Dan's slime homunculus in place of the hollows (Mobs: Slime, or ?mobs=slime): Mixamo-rigged AI model + slime layer
+  const slimeMobs = createSlimeMobs({ scene });
+  function setMobs(mode) {
+    if (mode === 'slime') enemies.forEach(e => { if (e.type === 'hollow') slimeMobs.register(e); });
+    slimeMobs.on = mode === 'slime';
+    document.querySelectorAll('[data-mobs]').forEach(b => b.classList.toggle('on', b.dataset.mobs === mode));
+  }
+  document.querySelectorAll('[data-mobs]').forEach(b => b.addEventListener('click', () => setMobs(b.dataset.mobs)));
+  setMobs(params.get('mobs') === 'slime' ? 'slime' : 'classic');
 
   // ---------- the Hollow Warden: guardian of the fallen star ----------
   // Built after Dan's ink sketch: a hunched brute with knuckle-dragging forearms, a horned, spiked bone mask
@@ -2286,6 +2296,8 @@ function start() {
     if (e.type === 'wisp') {
       burst(p.x, p.y, p.z, 45, WISP_COL, { speed: 5, life: 1.0, size: 0.24, gravity: 1.5, up: 1.5 });
       flashLight(p.x, p.y, p.z, 0x8fe0ff, 5, 0.4);
+    } else if (e.type === 'hollow' && slimeMobs.die(e)) {
+      // the slime melts into a puddle (slimemob.js)
     } else {
       // the husk crumbles into ash and a last breath of red light
       burst(p.x, 0.9, p.z, 50, ASH, { speed: 3, life: 1.1, size: 0.3, gravity: 0.8, up: 1.2 });
@@ -2702,18 +2714,21 @@ function start() {
       if (e.attack) {
         // winding up: turns slowly, so dashing around it works
         turnTowards(e.root, facing, dt, 3);
-        const t = (now - e.attack.start) / T.windup;
+        const t = (now - e.attack.start) / (e.attack.windup || T.windup);
         e.attack.tele.group.position.set(g.x, 0.06, g.z);
         e.attack.tele.aim(e.root.rotation.y);
         e.attack.tele.set(t);
         e.arms[1].rotation.x = THREE.MathUtils.lerp(-0.15, -2.6, Math.min(1, t * 1.3));
         if (t >= 1) {
+          const heavy = e.attack.heavy;
+          const reach = T.reach + (heavy ? 1.0 : 0);
           e.attack.tele.remove();
           e.attack = null;
-          e.nextAttack = now + T.attackEvery;
+          e.nextAttack = now + T.attackEvery * (heavy ? 1.6 : 1);
           e.arms[1].rotation.x = 0.6;
-          arcFx(g.x, g.z, e.root.rotation.y, [2.6, 0.5, 0.3], 0.4, T.reach + 0.4, 0.8);
-          if (d < T.reach + 0.5 && angleDiff(facing, e.root.rotation.y) < 0.95) damageHero(T.damage);
+          arcFx(g.x, g.z, e.root.rotation.y, [2.6, 0.5, 0.3], 0.4, reach + 0.4, heavy ? 1.1 : 0.8);
+          if (d < reach + 0.5 && angleDiff(facing, e.root.rotation.y) < (heavy ? 0.75 : 0.95)) damageHero(T.damage * (heavy ? 2 : 1));
+          if (heavy) cam.shake = Math.max(cam.shake, 0.25);
         }
       } else {
         turnTowards(e.root, facing, dt, 8);
@@ -2724,7 +2739,10 @@ function start() {
           walking = true;
         }
         if (d < T.reach && now >= e.nextAttack && !hero.dead) {
-          e.attack = { start: now, tele: telegraph('sector', g.x, g.z, e.root.rotation.y, T.reach + 0.4, 0.9) };
+          const heavy = slimeMobs.on && (e.swings = (e.swings || 0) + 1) % 3 === 0;
+          e.attack = heavy
+            ? { start: now, heavy, windup: 1.15, tele: telegraph('sector', g.x, g.z, e.root.rotation.y, T.reach + 1.4, 0.75) }
+            : { start: now, tele: telegraph('sector', g.x, g.z, e.root.rotation.y, T.reach + 0.4, 0.9) };
         }
       }
     } else if (e.state === 'idle') {
@@ -2742,7 +2760,8 @@ function start() {
       }
     }
     pushOut(g, 0.45);
-    // shambling animation
+    // shambling animation (the slime has captured motion instead)
+    if (slimeMobs.on) { e.body.position.y = 0; e.body.rotation.z = 0; e.body.scale.setScalar(1 + e.pulse * 0.05); return; }
     const stride = walking ? gameTime * 7 + e.seed : 0;
     e.body.position.y = walking ? Math.abs(Math.sin(stride)) * 0.05 : 0;
     e.body.rotation.z = walking ? Math.sin(stride) * 0.07 : Math.sin(gameTime * 0.8 + e.seed) * 0.03;
@@ -2753,7 +2772,9 @@ function start() {
     e.body.scale.setScalar(1 + e.pulse * 0.08);
   }
   function updateEnemies(dt, now, hp) {
+    slimeMobs.tick(dt, now);
     for (const e of enemies) {
+      if (e.type === 'hollow') slimeMobs.update(e, dt, now);
       if (e.type === 'boss') {
         updateBoss(dt, now, hp);
         continue;
@@ -2783,7 +2804,7 @@ function start() {
         pushOut(g, 0.45);
       }
       e.stagger = Math.max(0, (e.stagger || 0) - dt * 2.2);
-      if (e.body) e.body.rotation.x = (e.type === 'hollow' ? 0.22 : 0) - e.stagger * 0.55;
+      if (e.body) e.body.rotation.x = (e.type === 'hollow' && !slimeMobs.on ? 0.22 : 0) - e.stagger * 0.55;
       if (e.stunUntil > now) {
         if (e.body) e.body.rotation.z = (Math.random() - 0.5) * 0.12 * (e.stunShake || 0);   // convulsing
         continue;
@@ -3680,7 +3701,7 @@ function start() {
   }
   window.addEventListener('resize', onResize);
 
-  window.proto = { setSpellLook, inkWarden, smokeBoss, hero, enemies, boss, quest, player, setClass, spells, stats: () => stats, gainXp, dropItem, toggleInventory, refreshStats, useSkill, pointer, camera, setPreset, setLook, setQuality, renderer, obstacles,
+  window.proto = { setSpellLook, inkWarden, smokeBoss, slimeMobs, setMobs, damageEnemy, hero, enemies, boss, quest, player, setClass, spells, stats: () => stats, gainXp, dropItem, toggleInventory, refreshStats, useSkill, pointer, camera, setPreset, setLook, setQuality, renderer, obstacles,
     talk: talkToLumen, advance: () => dialog && advanceDialog(), cam, now: () => clock.elapsedTime,
     sizes: () => Object.fromEntries(MODEL_IDS.map(id => [id, modelSize(id).size.toArray().map(v => +v.toFixed(2))])),
     moveTo: (x, z) => { hero.target = new THREE.Vector3(x, 0, z); },
