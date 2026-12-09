@@ -267,6 +267,48 @@
     }
     .loot.r0 { border-color: #3d3a34 !important; font-size: 11px; }
     .loot.r3, .loot.r4 { font-size: 14px; font-weight: bold; box-shadow: 0 0 10px currentColor; }
+    .loot.hover { background: rgba(26, 24, 38, 0.95); box-shadow: 0 0 8px currentColor; }
+    /* picking up: a token of the item flies into the Bag, the Bag pulses, and a line slides in above it */
+    .flyToken {
+      position: absolute;
+      width: 14px;
+      height: 14px;
+      margin: -7px 0 0 -7px;
+      transform: rotate(45deg);
+      border: 1px solid #fff;
+      pointer-events: none;
+      z-index: 30;
+      box-shadow: 0 0 12px currentColor, 0 0 3px #fff;
+    }
+    #bagBtn.got { animation: bagGot 0.45s ease-out; }
+    @keyframes bagGot {
+      0% { transform: scale(1); box-shadow: 0 0 0 var(--got, #fff); }
+      30% { transform: scale(1.22); box-shadow: 0 0 18px var(--got, #fff); }
+      100% { transform: scale(1); box-shadow: 0 0 0 var(--got, #fff); }
+    }
+    #pickFeed {
+      position: absolute;
+      right: 18px;
+      bottom: 90px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 3px;
+      pointer-events: none;
+    }
+    #pickFeed div {
+      padding: 2px 9px;
+      font-size: 13px;
+      background: rgba(6, 6, 12, 0.78);
+      border-right: 3px solid currentColor;
+      animation: feedIn 0.25s ease-out;
+      transition: opacity 0.6s, transform 0.6s;
+    }
+    #pickFeed div.out { opacity: 0; transform: translateX(20px); }
+    @keyframes feedIn {
+      from { opacity: 0; transform: translateX(30px); }
+      to { opacity: 1; transform: none; }
+    }
     /* inventory */
     #inv {
       position: absolute;
@@ -514,6 +556,12 @@
       <button data-fx="pro">Pro</button>
       <button data-fx="ink">Ink</button>
     </div>
+    <div>Spell speed:
+      <button data-speed="100">100%</button>
+      <button data-speed="80">80%</button>
+      <button data-speed="65">65%</button>
+    </div>
+    <div class="small">Hold a skill key to see its reach, release to cast. Spells fly where you aim and can miss.</div>
     <div>Quality:
       <button data-quality="low">Low (laptops)</button>
       <button data-quality="medium">Medium</button>

@@ -81,7 +81,7 @@ const UV_VERT = `
 
 export function createStormVariants(api) {
   const { scene, camera, renderer, ctx, addFx, after, flash, holdLight, release, tint, decal, shockwave, scorchTex, glowTex, glow, spark,
-    puff, many, burst, boltPath, fly, strike, area, targetNear, aimPoint, bodyPoint, drop, C, groundOf } = api;
+    puff, many, burst, boltPath, shot, flatDir, strike, area, bodyPoint, drop, C, groundOf, range } = api;
 
   const PLANE = new THREE.PlaneGeometry(1, 1);
   const PLANE_UP = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0);   // grows up from its base (flames)
@@ -550,9 +550,7 @@ export function createStormVariants(api) {
   // PRO: Path of Exile / Hades-level
   // =====================================================================================
   function pro(aim) {
-    const e = targetNear(aim);
     const from = ctx.castPoint();
-    let last = aimPoint(aim, e);
     // release: a flare at the hand, sparks both colours, a blue lens streak
     shower(from, 30, 5, [[3.2, 1.5, 0.4], [1.6, 2.2, 4]]);
     flash(from, C.fireHot, 3, 0.25, 6);
@@ -572,9 +570,8 @@ export function createStormVariants(api) {
     const hist = [];
     const lt = holdLight([1, 0.55, 0.2], 3, 7);
     let rejag = 0;
-    fly({
-      from, speed: 12, arc: 0.3,
-      to: () => (e && ctx.isAlive(e) ? (last = ctx.centerOf(e)) : last),
+    shot({
+      from, dir: flatDir(aim), speed: 12, range,
       onStep(p, dir, dt) {
         shell.position.copy(p);
         core.position.copy(p);
@@ -599,7 +596,7 @@ export function createStormVariants(api) {
         many(dt * 70, () => streaks.spawn(p.clone().add(rsphere(0.12)), rsphere(1.5).addScaledVector(dir, -3), Math.random() < 0.7 ? [3, 1.4, 0.35] : [1.6, 2.2, 4], rand(0.2, 0.4), 2));
         many(dt * 16, () => puff(p.clone(), dir.clone().multiplyScalar(-1).add(rsphere(0.3)), [0.05, 0.04, 0.04], 0.22, 0.9, 0.35));
       },
-      onHit(p) {
+      onHit(p, e) {
         scene.remove(shell);
         shell.material.dispose();
         scene.remove(core);
@@ -681,9 +678,7 @@ export function createStormVariants(api) {
   // INK: Dan's graphic style
   // =====================================================================================
   function ink(aim) {
-    const e = targetNear(aim);
     const from = ctx.castPoint();
-    let last = aimPoint(aim, e);
     burst(16, () => glow.spawn({ p: from.clone(), v: rsphere(rand(2, 4)), life: rand(0.15, 0.3), size: rand(0.05, 0.09), size1: 0, color: [1.4, 1.4, 1.4], drag: 3 }));
     const ball = billboard(inkFire(), 0.62, PLANE, 9);
     const trail = new Strip(20, inkTrail(), 8);
@@ -692,9 +687,8 @@ export function createStormVariants(api) {
     const lt = holdLight([1, 0.55, 0.2], 2, 6);
     let rejag = 0;
     let puffT = 0;
-    fly({
-      from, speed: 12, arc: 0.3,
-      to: () => (e && ctx.isAlive(e) ? (last = ctx.centerOf(e)) : last),
+    shot({
+      from, dir: flatDir(aim), speed: 12, range,
       onStep(p, dir, dt) {
         ball.position.copy(p);
         ball.material.uniforms.uTime.value += dt;
@@ -715,7 +709,7 @@ export function createStormVariants(api) {
           inkSmoke(p.clone(), dir.clone().multiplyScalar(-0.6).add(V(0, 0.4, 0)), rand(0.18, 0.28), 0.5);
         }
       },
-      onHit(p) {
+      onHit(p, e) {
         remove(ball);
         trail.dispose();
         cage.forEach(s => s.dispose());

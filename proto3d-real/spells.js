@@ -11,29 +11,29 @@ export const CLASSES = {
     name: 'Elementalist',
     blurb: 'Fuses two elements into one spell; each mix has its own effect.',
     skills: {
-      q: { name: 'Stormbrand', mix: 'Fire + Lightning', cooldown: 3, lock: 0.45, kick: 1 },
-      w: { name: 'Glacial Arc', mix: 'Lightning + Ice', cooldown: 4, lock: 0.4, kick: 0.8 },
-      r: { name: 'Eclipse', mix: 'Light + Shadow', cooldown: 6, lock: 0.5, kick: 1.2 },
-      t: { name: 'Steamburst', mix: 'Fire + Ice', cooldown: 3.5, lock: 0.45, kick: 1 },
-      g: { name: 'Solar Lance', mix: 'Fire + Light', cooldown: 7, lock: 0.6, kick: 0.6 },
+      q: { name: 'Stormbrand', mix: 'Fire + Lightning', cooldown: 3, lock: 0.45, kick: 1, aim: { shape: 'line', range: 14, width: 0.6 } },
+      w: { name: 'Glacial Arc', mix: 'Lightning + Ice', cooldown: 4, lock: 0.4, kick: 0.8, aim: { shape: 'line', range: 12, width: 0.7 } },
+      r: { name: 'Eclipse', mix: 'Light + Shadow', cooldown: 6, lock: 0.5, kick: 1.2, aim: { shape: 'line', range: 13, width: 0.6 } },
+      t: { name: 'Steamburst', mix: 'Fire + Ice', cooldown: 3.5, lock: 0.45, kick: 1, aim: { shape: 'line', range: 13, width: 0.6 } },
+      g: { name: 'Solar Lance', mix: 'Fire + Light', cooldown: 7, lock: 0.6, kick: 0.6, aim: { shape: 'ground', range: 12, radius: 2 } },
     },
   },
   fortune: {
     name: 'Fortune',
     blurb: 'Gold and luck. Hits build Luck; the Orrery spends it, and more Luck means better outcomes.',
     skills: {
-      q: { name: 'Gilded Volley', mix: 'builds Luck', cooldown: 1.2, lock: 0.4, kick: 0.7 },
-      w: { name: 'Midas Ray', mix: 'gilds the target', cooldown: 5, lock: 0.95, kick: 1.4 },
-      r: { name: 'Orrery', mix: 'spends all Luck', cooldown: 8, lock: 0.5, kick: 0.6 },
+      q: { name: 'Gilded Volley', mix: 'builds Luck', cooldown: 1.2, lock: 0.4, kick: 0.7, aim: { shape: 'cone', range: 11, half: 0.22 } },
+      w: { name: 'Midas Ray', mix: 'gilds the target', cooldown: 5, lock: 0.95, kick: 1.4, aim: { shape: 'line', range: 14, width: 0.7 } },
+      r: { name: 'Orrery', mix: 'spends all Luck', cooldown: 8, lock: 0.5, kick: 0.6, aim: { shape: 'ground', range: 12, radius: 3.2 } },
     },
   },
   mirror: {
     name: 'Mirror',
     blurb: 'Glass and reflection. The Ward throws enemy spells back; a reflected spell powers up the Prism.',
     skills: {
-      q: { name: 'Mirror Ward', mix: 'reflects spells', cooldown: 4, lock: 0.3, kick: 0.5 },
-      w: { name: 'Glass Step', mix: 'blink + decoy', cooldown: 3.5, lock: 0.2, kick: 0.3 },
-      r: { name: 'Prism Lance', mix: 'splits on hit', cooldown: 6, lock: 0.55, kick: 1.3 },
+      q: { name: 'Mirror Ward', mix: 'reflects spells', cooldown: 4, lock: 0.3, kick: 0.5, aim: { shape: 'cone', range: 5, half: 1.3 } },
+      w: { name: 'Glass Step', mix: 'blink + decoy', cooldown: 3.5, lock: 0.2, kick: 0.3, aim: { shape: 'ground', range: 7, radius: 0.6 } },
+      r: { name: 'Prism Lance', mix: 'splits on hit', cooldown: 6, lock: 0.55, kick: 1.3, aim: { shape: 'line', range: 15, width: 0.5 } },
     },
   },
 };
@@ -556,8 +556,51 @@ export function createSpells(ctx) {
   const shockwave = (p, color, radius, dur = 0.5) => decal(ringTex, p, 0.5, color, dur, { grow: (radius * 2) / 0.5 - 1, curve: k => (1 - k) * (1 - k) });
 
   // ---------- helpers for aiming and moving things ----------
+  // Skillshots (Dan 12/09): nothing locks on. Projectiles fly straight along the aim and hit the first thing they
+  // touch, so they can miss; ground spells land where the cursor is, clamped to their range.
   const targetNear = (aim, r = 2.5) => ctx.enemiesNear(aim, r)[0] || null;
   const aimPoint = (aim, e) => (e ? ctx.centerOf(e) : V(aim.x, 1.0, aim.z));
+  const pace = () => (ctx.spellSpeed ? ctx.spellSpeed() : 1);   // the panel's spell speed test
+  function clampAim(aim, range) {
+    const hp = ctx.heroPos();
+    const d = Math.hypot(aim.x - hp.x, aim.z - hp.z);
+    const k = d > range ? range / d : 1;
+    return V(hp.x + (aim.x - hp.x) * k, 0, hp.z + (aim.z - hp.z) * k);
+  }
+  // the first enemy (or wall) touched between d0 and d1 metres along a flat line from `from`
+  function sweep(from, v, d0, d1, radius) {
+    for (let d = d0; ; d = Math.min(d1, d + 0.2)) {
+      const p = V(from.x + v.x * d, 0, from.z + v.z * d);
+      const e = ctx.enemiesNear(p, radius)[0];
+      if (e) return { d, e };
+      if (ctx.blocked && ctx.blocked(p)) return { d, e: null };
+      if (d >= d1) return null;
+    }
+  }
+  // a projectile that flies straight (settling to chest height) and calls onHit(p, enemy or null) on contact,
+  // on a wall, or at the end of its range
+  function shot({ from, dir, speed, range, radius = 0.3, arc = 0, onStep, onHit }) {
+    const v = V(dir.x, 0, dir.z).normalize();
+    const pos = from.clone();
+    const prev = from.clone();
+    const step = V();
+    let d = 0;
+    addFx((dt) => {
+      const nd = Math.min(range, d + speed * pace() * dt);
+      const h = sweep(from, v, d, nd, radius);
+      d = h ? h.d : nd;
+      prev.copy(pos);
+      pos.set(from.x + v.x * d, lerp(from.y, 1.05, Math.min(1, d / 3)) + Math.sin((d / range) * Math.PI) * arc, from.z + v.z * d);
+      step.subVectors(pos, prev);
+      if (step.lengthSq() > 1e-8) step.normalize();
+      onStep(pos, step, dt, d / range);
+      if (h || d >= range) {
+        onHit(pos.clone(), h ? h.e : null);
+        return false;
+      }
+      return true;
+    });
+  }
   function bodyPoint(b) {
     const a = Math.random() * Math.PI * 2;
     return V(b.center.x + Math.cos(a) * b.radius, b.center.y + rand(-0.45, 0.45) * b.height, b.center.z + Math.sin(a) * b.radius);
@@ -576,7 +619,7 @@ export function createSpells(ctx) {
     let k = 0;
     addFx((dt) => {
       const target = to();
-      k += dt * speed / Math.max(0.5, start.distanceTo(target));
+      k += dt * speed * pace() / Math.max(0.5, start.distanceTo(target));
       const kk = Math.min(1, k);
       prev.copy(pos);
       pathAt(start, target, kk, arc, pos);
@@ -670,17 +713,14 @@ export function createSpells(ctx) {
   // Fire + Lightning: a fireball caged in arcs. On contact, lightning ropes coil around the target and lock it
   // in place, it convulses, and flames climb off it while arcs jump to the ground.
   function stormbrand(aim) {
-    const e = targetNear(aim);
     const from = ctx.castPoint();
-    let last = aimPoint(aim, e);
     castFlash(from, [C.fireHot, C.bolt]);
     const orb = glowBall(C.fireHot, 0.13, 1.1);
     const lt = holdLight([1, 0.55, 0.2], 2.5, 7);
     const arcs = [new Ribbon(17, C.bolt, 1.6), new Ribbon(17, C.bolt, 1.6)];
     let rejag = 0;
-    fly({
-      from, speed: 12, arc: 0.3,
-      to: () => (e && ctx.isAlive(e) ? (last = ctx.centerOf(e)) : last),
+    shot({
+      from, dir: flatDir(aim), speed: 12, range: CLASSES.elementalist.skills.q.aim.range,
       onStep(p, dir, dt) {
         orb.position.copy(p);
         if (lt) lt.position.copy(p);
@@ -694,7 +734,7 @@ export function createSpells(ctx) {
         many(dt * 110, () => flame(p.clone().add(rsphere(0.08)), rsphere(0.5).addScaledVector(dir, -2), 0.7));
         many(dt * 30, () => spark(p.clone(), rsphere(2.5)));
       },
-      onHit(p) {
+      onHit(p, e) {
         drop(orb);
         release(lt);
         arcs.forEach(r => r.dispose());
@@ -788,9 +828,14 @@ export function createSpells(ctx) {
   function glacialArc(aim) {
     const from = ctx.castPoint();
     castFlash(from, [C.bolt, C.ice]);
-    const first = targetNear(aim, 3.5);
+    // the bolt is instant but straight: it takes the first enemy on its line, then forks on from there
+    const range = CLASSES.elementalist.skills.w.aim.range;
+    const dir = flatDir(aim);
+    const line = sweep(from, dir, 0.3, range, 0.35);
+    const first = line && line.e;
     if (!first) {
-      const b = V(aim.x, 0.05, aim.z);
+      const d = line ? line.d : range;
+      const b = V(from.x + dir.x * d, 0.05, from.z + dir.z * d);
       bolt(from, b, 0.45);
       iceBloom(b, null);
       area(b, 1.4, 16, 2);
@@ -882,40 +927,50 @@ export function createSpells(ctx) {
   // Light + Shadow: a ball of light flies out with a shadow trailing it. The shadow drinks the light's trail and
   // swells; the light strikes first, then the shadow swallows the target in an eclipse and collapses into a blast.
   function eclipse(aim) {
-    const e = targetNear(aim);
     const from = ctx.castPoint();
-    let last = aimPoint(aim, e);
     castFlash(from, [C.light, C.shadowRim]);
-    const tgt = () => (e && ctx.isAlive(e) ? (last = ctx.centerOf(e)) : last);
     const light = glowBall(C.light, 0.16, 1.4);
     const lt = holdLight([1, 0.9, 0.7], 3, 8);
     const shade = shadowOrb();
     shade.visible = false;
-    const start = from.clone();
-    const LAG = 0.22;
+    const v = flatDir(aim);
+    const RANGE = CLASSES.elementalist.skills.r.aim.range;
+    const GAP = 1.8;   // how far the shadow trails the light
     const SPEED = 9;
-    let k = 0;
+    let d = 0;
+    let sd = 0;
+    let end = -1;   // where the light stopped, once it has
+    let e = null;
     let lightDone = false;
+    const at = (dd, out) => out.set(from.x + v.x * dd, lerp(from.y, 1.1, Math.min(1, dd / 3)), from.z + v.z * dd);
     const lp = V();
     const sp = V();
     addFx((dt) => {
-      const target = tgt();
-      k += dt * SPEED / Math.max(0.5, start.distanceTo(target));
-      const kl = Math.min(1, k);
-      const ks = Math.min(1, Math.max(0, k - LAG));
-      pathAt(start, target, kl, 0.5, lp);
-      pathAt(start, target, ks, 0.5, sp);
+      const step = SPEED * pace() * dt;
+      if (!lightDone) {
+        const nd = Math.min(RANGE, d + step);
+        const h = sweep(from, v, d, nd, 0.3);
+        d = h ? h.d : nd;
+        if (h || d >= RANGE) {
+          end = d;
+          e = h && h.e;
+        }
+      }
+      sd = end >= 0 ? Math.min(end, sd + step) : Math.max(0, d - GAP);
+      const ks = Math.min(1, sd / 6);
+      at(d, lp);
+      at(sd, sp);
       if (!lightDone) {
         light.position.copy(lp);
         if (lt) lt.position.copy(lp);
         many(dt * 60, () => glow.spawn({ p: lp.clone().add(rsphere(0.06)), v: rsphere(0.4), life: rand(0.3, 0.6), size: rand(0.06, 0.12), size1: 0,
           color: C.light, color1: [1.2, 0.8, 0.4], drag: 2 }));
-        if (k > LAG) {
+        if (sd > 0) {
           // the shadow drinks the light: a stream of motes pulled back from the light into the dark
           many(dt * 140, () => glow.spawn({ p: lp.clone().add(rsphere(0.05)), v: sp.clone().sub(lp).multiplyScalar(rand(2.5, 4)).add(rsphere(0.4)),
             life: 0.25, size: rand(0.06, 0.1), size1: 0.02, color: C.light, color1: C.dusk }));
         }
-        if (kl >= 1) {
+        if (end >= 0) {
           lightDone = true;
           drop(light);
           release(lt);
@@ -926,15 +981,15 @@ export function createSpells(ctx) {
           if (e && ctx.isAlive(e)) strike(e, 14, ctx.heroPos(), 1.2);
         }
       }
-      if (k > LAG) {
+      if (sd > 0) {
         shade.visible = true;
         shade.position.copy(sp);
         const s = 0.08 + 0.3 * ks;
         shade.scale.setScalar(s);
         many(dt * 40, () => puff(sp.clone().add(rsphere(s * 0.6)), rsphere(0.3), [0.02, 0.008, 0.035], s * 1.4, 0.7, 0.75));
       }
-      if (ks >= 1) {
-        engulf(shade, target.clone(), e);
+      if (lightDone && sd >= end) {
+        engulf(shade, e && ctx.isAlive(e) ? ctx.centerOf(e) : sp.clone(), e);
         return false;
       }
       return true;
@@ -1037,9 +1092,7 @@ export function createSpells(ctx) {
   // Fire + Ice: an ice spear with a burning core. It shatters on impact: glass-like shards bounce across the ground
   // and the clash of heat and cold blows out a cloud of steam that keeps venting.
   function steamburst(aim) {
-    const e = targetNear(aim);
     const from = ctx.castPoint();
-    let last = aimPoint(aim, e);
     castFlash(from, [C.fireHot, C.ice]);
     const shard = new THREE.Mesh(OCTA, iceMat);
     shard.scale.set(0.1, 0.1, 0.42);
@@ -1047,9 +1100,8 @@ export function createSpells(ctx) {
     const core = glowBall(C.fireHot, 0.05, 0.6);
     const lt = holdLight([1, 0.6, 0.35], 2, 6);
     let spin = 0;
-    fly({
-      from, speed: 12, arc: 0.45,
-      to: () => (e && ctx.isAlive(e) ? (last = ctx.centerOf(e)) : last),
+    shot({
+      from, dir: flatDir(aim), speed: 12, range: CLASSES.elementalist.skills.t.aim.range, arc: 0.2,
       onStep(p, dir, dt) {
         shard.position.copy(p);
         shard.lookAt(p.clone().add(dir));
@@ -1062,7 +1114,7 @@ export function createSpells(ctx) {
         many(dt * 40, () => flame(p.clone(), rsphere(0.4).addScaledVector(dir, -1.5), 0.5));
         many(dt * 14, () => puff(p.clone(), rsphere(0.2), [0.55, 0.6, 0.65], 0.18, 0.6, 0.3));
       },
-      onHit(p) {
+      onHit(p, e) {
         scene.remove(shard);
         drop(core);
         release(lt);
@@ -1119,12 +1171,7 @@ export function createSpells(ctx) {
 
   // Fire + Light: an engraved circle burns into the ground at the cursor, then a column of sunfire comes down on it.
   function solarLance(aim) {
-    const at = V(aim.x, 0, aim.z);
-    const e0 = targetNear(aim, 1.5);
-    if (e0) {
-      const c = ctx.centerOf(e0);
-      at.set(c.x, 0, c.z);
-    }
+    const at = clampAim(aim, CLASSES.elementalist.skills.g.aim.range);
     castFlash(ctx.castPoint(), [C.light, C.fireHot]);
     decal(runeTex, at, 3.4, [1.6, 1.1, 0.45], 1.6, { spin: 0.7, curve: k => Math.min(1, k * 6) * (1 - k) });
     addFx((dt, age) => {
@@ -1197,41 +1244,32 @@ export function createSpells(ctx) {
     ctx.onLuck(luck);
   }
 
-  // five spinning gold coins fan out and curve into the target. Each hit has a chance to be Lucky (more Luck, more often).
+  // five spinning gold coins fan out in a narrow spread, each flying straight. Each hit has a chance to be Lucky
+  // (more Luck, more often). Close up most of the fan lands on one enemy; far away the coins spread out.
   function gildedVolley(aim) {
-    const e = targetNear(aim, 3);
     const fwd = flatDir(aim);
-    const side = V(-fwd.z, 0, fwd.x);
+    const { range, half } = CLASSES.fortune.skills.q.aim;
+    const base = Math.atan2(fwd.x, fwd.z);
     castFlash(ctx.castPoint(), [C.gold, C.goldWhite]);
     for (let i = 0; i < 5; i++) {
       after(i * 0.055, () => {
-        const start = ctx.castPoint();
-        const off = (i - 2) * 0.9;
-        let last = e && ctx.isAlive(e) ? ctx.centerOf(e) : V(aim.x, 1, aim.z).addScaledVector(side, off * 0.4);
-        const ctrl = start.clone().lerp(last, 0.45).addScaledVector(side, off * 1.4).add(V(0, rand(0.4, 1.1), 0));
+        const a = base + ((i - 2) / 2) * half;
         const coin = new THREE.Mesh(COIN, goldMat);
         coin.scale.setScalar(0.12);
-        coin.position.copy(start);
         scene.add(coin);
-        const dur = 0.46 + Math.abs(off) * 0.05;
-        const p = V();
-        let k = 0;
-        addFx((dt) => {
-          if (e && ctx.isAlive(e)) last = ctx.centerOf(e);
-          k += dt / dur;
-          const t = Math.min(1, k);
-          p.copy(start).multiplyScalar((1 - t) * (1 - t)).addScaledVector(ctrl, 2 * (1 - t) * t).addScaledVector(last, t * t);
-          coin.position.copy(p);
-          coin.rotation.x += dt * 22;
-          coin.rotation.y += dt * 9;
-          many(dt * 90, () => glow.spawn({ p: p.clone().add(rsphere(0.03)), v: rsphere(0.2), life: rand(0.2, 0.4), size: rand(0.05, 0.09), size1: 0,
-            color: C.gold, color1: C.goldDeep, drag: 2 }));
-          if (k >= 1) {
+        shot({
+          from: ctx.castPoint(), dir: V(Math.sin(a), 0, Math.cos(a)), speed: 22, range, radius: 0.2, arc: rand(0.2, 0.5),
+          onStep(p, dir, dt) {
+            coin.position.copy(p);
+            coin.rotation.x += dt * 22;
+            coin.rotation.y += dt * 9;
+            many(dt * 90, () => glow.spawn({ p: p.clone().add(rsphere(0.03)), v: rsphere(0.2), life: rand(0.2, 0.4), size: rand(0.05, 0.09), size1: 0,
+              color: C.gold, color1: C.goldDeep, drag: 2 }));
+          },
+          onHit(p, e) {
             scene.remove(coin);
-            coinHit(p.clone(), e);
-            return false;
-          }
-          return true;
+            coinHit(p, e);
+          },
         });
       });
     }
@@ -1295,7 +1333,7 @@ export function createSpells(ctx) {
   }
   function fireMidas(dir) {
     const start = ctx.castPoint();
-    const { e, end } = firstAlong(start, dir, 14);
+    const { e, end } = firstAlong(start, dir, CLASSES.fortune.skills.w.aim.range);
     const outer = new Ribbon(24, C.gold, 1.2);
     const inner = new Ribbon(24, C.goldWhite, 2.5);
     const lt = holdLight([1, 0.75, 0.3], 6, 9);
@@ -1368,12 +1406,7 @@ export function createSpells(ctx) {
   // the Orrery: brass rings of an astrolabe appear over the target and spin, then lock into line.
   // What they reveal depends on Luck: Golden Ruin (rare, huge), Starfall (common), or Tarnish (a dud, rarer with Luck).
   function orrery(aim) {
-    const at = V(aim.x, 0, aim.z);
-    const e0 = targetNear(aim, 2);
-    if (e0) {
-      const c = ctx.centerOf(e0);
-      at.set(c.x, 0, c.z);
-    }
+    const at = clampAim(aim, CLASSES.fortune.skills.r.aim.range);
     const spent = luck;
     luck = 0;
     ctx.onLuck(0);
@@ -1626,15 +1659,14 @@ export function createSpells(ctx) {
     // the spell hangs in the glass for a beat, turns silver, then goes back the way it came
     const silver = glowBall(C.silver, 0.12, 1.2);
     silver.position.copy(p);
-    const e = ctx.enemiesNear(p, 14)[0];
     const shards = [0, 1, 2, 3, 4, 5].map(() => {
       const m = new THREE.Mesh(HEXG, mirrorMat);
       m.scale.setScalar(0.06);
       scene.add(m);
       return m;
     });
+    // thrown straight back the way it came (a skillshot too: whoever stands on that line takes it)
     const back = V(-orb.vx, 0, -orb.vz).normalize();
-    let last = e ? ctx.centerOf(e) : p.clone().addScaledVector(back, 10);
     const HOLD = 0.22;
     let started = false;
     addFx((dt, age) => {
@@ -1647,15 +1679,14 @@ export function createSpells(ctx) {
       if (age < HOLD) return true;
       if (!started) {
         started = true;
-        fly({
-          from: silver.position.clone(), speed: 17, arc: 0.2,
-          to: () => (e && ctx.isAlive(e) ? (last = ctx.centerOf(e)) : last),
+        shot({
+          from: silver.position.clone(), dir: back, speed: 17, range: 14, radius: 0.35,
           onStep(pp, dir, dt2) {
             silver.position.copy(pp);
             many(dt2 * 100, () => glow.spawn({ p: pp.clone().add(rsphere(0.05)), v: rsphere(0.3).addScaledVector(dir, -1), life: rand(0.2, 0.4), size: rand(0.05, 0.1),
               size1: 0, color: C.silver, color1: [0.6, 0.35, 1.2] }));
           },
-          onHit(pp) {
+          onHit(pp, e) {
             drop(silver);
             shards.forEach(m => scene.remove(m));
             started = 'done';
@@ -1768,7 +1799,7 @@ export function createSpells(ctx) {
     });
   }
   function fireLance(start, dir, prism, boosted) {
-    const { e, end } = firstAlong(start, dir, 15);
+    const { e, end } = firstAlong(start, dir, CLASSES.mirror.skills.r.aim.range);
     const main = new Ribbon(2, [2.2, 2.4, 2.8], 2.6);
     const splits = [];
     const spectral = [[2.4, 1.3, 1.1], [1.3, 2.3, 1.4], [1.2, 1.5, 2.8], [2.2, 2.0, 1.0]];
@@ -1828,7 +1859,8 @@ export function createSpells(ctx) {
 
   // Stormbrand in two new looks for a side-by-side test (stormfx.js): 'pro' and 'ink'; 'current' is the one above
   const storm = createStormVariants({ scene, camera, renderer, ctx, addFx, after, flash, holdLight, release, tint, decal, shockwave,
-    scorchTex, glowTex, glow, spark, puff, many, burst, boltPath, fly, strike, area, targetNear, aimPoint, bodyPoint, drop, C, groundOf });
+    scorchTex, glowTex, glow, spark, puff, many, burst, boltPath, fly, shot, flatDir, strike, area, targetNear, aimPoint, bodyPoint, drop, C, groundOf,
+    range: CLASSES.elementalist.skills.q.aim.range });
   let look = 'current';
   const SPELLS = {
     elementalist: { q: aim => (look === 'current' ? stormbrand(aim) : storm[look](aim)), w: glacialArc, r: eclipse, t: steamburst, g: solarLance },

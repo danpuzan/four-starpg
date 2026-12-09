@@ -38,10 +38,10 @@ const HERO = { speed: 5.2, maxHp: 100, regenCombat: 1, regenRest: 12, restDelay:
 // but each one hits hard and wide, so a pack of normal enemies falls in a few seconds.
 // Slash: `windup` seconds of raising the sword, the hit lands at the end, `lock` = total time you are rooted.
 const SKILLS = {
-  q: { cooldown: 0.75, lock: 0.5, windup: 0.17, damage: 24, range: 2.9 },
-  w: { cooldown: 1.2, lock: 0.3, damage: 26, speed: 17, range: 16 },
+  q: { cooldown: 0.75, lock: 0.5, windup: 0.17, damage: 24, range: 2.9, aim: { shape: 'cone', range: 2.9, half: 1.65 } },
+  w: { cooldown: 1.2, lock: 0.3, damage: 26, speed: 17, range: 16, aim: { shape: 'line', range: 16, width: 0.8 } },
   e: { cooldown: 2.5, lock: 0.24, distance: 5.5 },
-  r: { cooldown: 6, lock: 0.4, damage: 22, radius: 5 },
+  r: { cooldown: 6, lock: 0.4, damage: 22, radius: 5, aim: { shape: 'self', radius: 5 } },
 };
 // WoW-style aggro: enemies only notice you inside `aggro`, call packmates within `social`,
 // and give up (evade, heal to full) when dragged further than `leash` from home
@@ -1114,6 +1114,60 @@ function start() {
     };
   }
 
+  // ---------- skill aim preview ----------
+  // Hold a skill key to see where it will go, release to cast (Dan 12/09: skillshots with visible reach).
+  // Projectiles show a lane as long as their range; ground spells the range ring plus where they land; melee a cone;
+  // novas a ring around the hero. Dash (E) still fires on the press.
+  const aimFill = glowMat([0.55, 0.75, 1.3]);
+  const aimEdge = glowMat([0.9, 1.15, 1.8]);
+  const aimView = new THREE.Group();   // sits on the hero
+  const aimTurn = new THREE.Group();   // turns toward the cursor; shapes point along its +x
+  const aimLand = new THREE.Group();   // the landing circle of a ground spell
+  aimView.add(aimTurn, aimLand);
+  aimView.visible = false;
+  scene.add(aimView);
+  let aimBuilt = null;
+  const flat = g => g.rotateX(-Math.PI / 2);
+  function buildAim(def) {
+    for (const g of [aimTurn, aimLand]) {
+      g.children.forEach(m => m.geometry.dispose());
+      g.clear();
+    }
+    aimView.children.filter(m => m.isMesh).forEach((m) => { m.geometry.dispose(); aimView.remove(m); });
+    const add = (group, geo, mat) => group.add(new THREE.Mesh(flat(geo), mat));
+    const { range, width, half, radius } = def;
+    if (def.shape === 'line') {
+      add(aimTurn, new THREE.PlaneGeometry(range, width).translate(range / 2, 0, 0), aimFill);
+      for (const s of [-1, 1]) add(aimTurn, new THREE.PlaneGeometry(range, 0.05).translate(range / 2, s * width / 2, 0), aimEdge);
+      add(aimTurn, new THREE.PlaneGeometry(0.05, width).translate(range, 0, 0), aimEdge);
+    } else if (def.shape === 'cone') {
+      add(aimTurn, new THREE.RingGeometry(0.4, range, 40, 1, -half, half * 2), aimFill);
+      add(aimTurn, new THREE.RingGeometry(range - 0.06, range, 40, 1, -half, half * 2), aimEdge);
+    } else if (def.shape === 'ground') {
+      add(aimView, new THREE.RingGeometry(range - 0.04, range, 96), aimEdge);
+      add(aimLand, new THREE.CircleGeometry(radius, 48), aimFill);
+      add(aimLand, new THREE.RingGeometry(radius - 0.06, radius, 48), aimEdge);
+    } else if (def.shape === 'self') {
+      add(aimView, new THREE.CircleGeometry(radius, 64), aimFill);
+      add(aimView, new THREE.RingGeometry(radius - 0.06, radius, 64), aimEdge);
+    }
+    aimBuilt = def;
+  }
+  function updateAim(def, now, ready) {
+    const c = def && !hero.dead && !dialog ? cursorGround() : null;
+    aimView.visible = !!c;
+    if (!c) return;
+    if (def !== aimBuilt) buildAim(def);
+    const p = hero.holder.position;
+    aimView.position.set(p.x, 0.07, p.z);
+    const a = Math.atan2(c.x - p.x, c.z - p.z);
+    aimTurn.rotation.y = a - Math.PI / 2;
+    const d = Math.min(def.range || 0, Math.hypot(c.x - p.x, c.z - p.z));
+    aimLand.position.set(Math.sin(a) * d, 0, Math.cos(a) * d);
+    aimFill.opacity = ready ? 0.2 : 0.06;   // dimmer while the skill is still cooling down
+    aimEdge.opacity = ready ? 0.55 : 0.2;
+  }
+
   // ---------- overlay: damage numbers, toasts, dialogue, boss bar ----------
   const overlay = document.getElementById('overlay');
   const tmpV = new THREE.Vector3();
@@ -1386,6 +1440,16 @@ function start() {
   }
   document.querySelectorAll('[data-mobs]').forEach(b => b.addEventListener('click', () => setMobs(b.dataset.mobs)));
   setMobs(params.get('mobs') === 'slime' ? 'slime' : 'classic');
+
+  // spell speed test (Dan 12/09: spells felt too fast; try slower, though he likes fast games). Scales how fast
+  // projectiles travel, not cooldowns or damage. Panel row, or ?speed=100|80|65
+  let spellSpeed = 0.8;
+  function setSpellSpeed(pct) {
+    spellSpeed = pct / 100;
+    document.querySelectorAll('[data-speed]').forEach(b => b.classList.toggle('on', +b.dataset.speed === pct));
+  }
+  document.querySelectorAll('[data-speed]').forEach(b => b.addEventListener('click', () => setSpellSpeed(+b.dataset.speed)));
+  setSpellSpeed([100, 80, 65].includes(+params.get('speed')) ? +params.get('speed') : 80);
 
   // ---------- the Hollow Warden: guardian of the fallen star ----------
   // Built after Dan's ink sketch: a hunched brute with knuckle-dragging forearms, a horned, spiked bone mask
@@ -1717,13 +1781,15 @@ function start() {
   window.addEventListener('pointerup', (e) => {
     if (e.button === 0) mouseHeld = false;
   });
-  window.addEventListener('blur', () => { mouseHeld = false; for (const k in keys) keys[k] = false; });
+  window.addEventListener('blur', () => { mouseHeld = false; aiming = null; for (const k in keys) keys[k] = false; });
   const cooldowns = { q: 0, w: 0, e: 0, r: 0, t: 0, g: 0 };
   const cdSpan = { q: 1, w: 1, e: 1, r: 1, t: 1, g: 1 };   // the full length of each running cooldown, for the HUD sweep
   // class test: Vanguard keeps the sword kit; the other classes put their spells on Q W R (T G), Dash stays on E
   let heroClass = 'vanguard';
   const classSkill = k => (heroClass !== 'vanguard' && k !== 'e' && CLASSES[heroClass].skills[k]) || null;
   let buffered = null;   // a skill pressed while busy fires the moment the hero is free
+  let aiming = null;     // the skill key held down: its reach shows on the ground, it casts on release
+  const skillAim = k => (classSkill(k) || (heroClass === 'vanguard' && SKILLS[k]) || {}).aim || null;
   window.addEventListener('keydown', (e) => {
     const k = e.key.toLowerCase();
     if (k === 'f' && !e.repeat) {
@@ -1731,7 +1797,10 @@ function start() {
       else if (!hero.dead && Math.hypot(hero.holder.position.x - LUMEN_POS.x, hero.holder.position.z - LUMEN_POS.z) < 3.2) talkToLumen();
     }
     if (dialog) return;
-    if ((SKILLS[k] || classSkill(k)) && !e.repeat) buffered = { key: k, at: clock.elapsedTime };
+    if ((SKILLS[k] || classSkill(k)) && !e.repeat) {
+      if (skillAim(k)) aiming = k;
+      else buffered = { key: k, at: clock.elapsedTime };
+    }
     if (k === 'i' && !e.repeat) toggleInventory();
     if (k === 'escape') toggleInventory(false);
     if (k === 'h') document.getElementById('panel').style.display = document.getElementById('panel').style.display === 'none' ? '' : 'none';
@@ -1739,7 +1808,14 @@ function start() {
     if (k === '2') setLook('hybrid');
     keys[k] = true;
   });
-  window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
+  window.addEventListener('keyup', (e) => {
+    const k = e.key.toLowerCase();
+    keys[k] = false;
+    if (k === aiming) {
+      aiming = null;
+      if (!dialog) buffered = { key: k, at: clock.elapsedTime };
+    }
+  });
   promptEl.addEventListener('pointerdown', (e) => {
     e.stopPropagation();
     if (!dialog && !hero.dead) talkToLumen();
@@ -1973,6 +2049,31 @@ function start() {
     player.dry = rarity >= Loot.BRIGHT ? 0 : player.dry + 1;
     spawnDrop(Loot.rollItem(ilvl, rarity), x, z);
   }
+  // the colored circle under an item (Dan 12/09): its size shows how much ground the item takes up
+  const FOOTPRINT = { weapon: 0.6, chest: 0.52, helm: 0.4, boots: 0.42, gloves: 0.36, amulet: 0.28, ring: 0.24 };
+  const footTex = (() => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const g = c.getContext('2d');
+    const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+    grad.addColorStop(0, 'rgba(255,255,255,0.32)');
+    grad.addColorStop(0.72, 'rgba(255,255,255,0.16)');
+    grad.addColorStop(0.88, 'rgba(255,255,255,1)');   // a crisp rim, so the size reads at a glance
+    grad.addColorStop(0.95, 'rgba(255,255,255,0.45)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 128, 128);
+    return new THREE.CanvasTexture(c);
+  })();
+  const footGeo = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
+  let hoverDrop = null;      // the item under the cursor (or whose label is under it)
+  let labelHover = null;
+  const collecting = [];     // items flying from the ground into the hero
+  const tokens = [];         // their screen tokens flying into the Bag
+  const tmpFocus2 = new THREE.Vector3();
+  const T_ARC = 0.5;         // the drop: one big arc out of the corpse, then two small bounces
+  const T_B1 = 0.17;
+  const T_B2 = 0.08;
   function spawnDrop(item, x, z) {
     const R = Loot.RARITIES[item.rarity];
     const a = Math.random() * Math.PI * 2;
@@ -1981,25 +2082,36 @@ function start() {
     const group = new THREE.Group();
     const shard = new THREE.Mesh(dropGeo, glowMat(R.beam || dullGlow));
     group.add(shard);
+    let beam = null;
     if (R.beam) {
-      const beam = new THREE.Mesh(beamGeo, glowMat(R.beam));
-      beam.material.opacity = item.rarity >= 3 ? 0.5 : 0.28;
+      beam = new THREE.Mesh(beamGeo, glowMat(R.beam));
+      beam.material.opacity = 0;   // the beam rises once the item has landed
+      beam.userData.opacity = item.rarity >= 3 ? 0.5 : 0.28;
       beam.scale.y = item.rarity >= 3 ? 1.4 : (item.rarity === 2 ? 1 : 0.55);
       group.add(beam);
     }
     group.position.set(x, 0.3, z);
     scene.add(group);
+    const foot = new THREE.Mesh(footGeo, new THREE.MeshBasicMaterial({ map: footTex, color: new THREE.Color(...(R.beam || dullGlow)).multiplyScalar(R.beam ? 0.5 : 0.4),
+      transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+    foot.position.set(to.x, 0.04, to.z);
+    foot.scale.setScalar(0.001);
+    scene.add(foot);
     const label = document.createElement('div');
     label.className = 'loot r' + item.rarity;
     label.textContent = item.name;
     label.style.color = R.color;
     label.style.borderColor = R.color;
+    const d = { item, group, shard, beam, foot, size: FOOTPRINT[Loot.BASES[item.base].slot] || 0.4, label,
+      from: new THREE.Vector3(x, 0.3, z), to, born: clock.elapsedTime, landed: false };
     label.addEventListener('pointerdown', (ev) => {
       ev.stopPropagation();
       if (!dialog && !hero.dead) hero.target = to.clone();
     });
+    label.addEventListener('pointerenter', () => { labelHover = d; });
+    label.addEventListener('pointerleave', () => { if (labelHover === d) labelHover = null; });
     labelsEl.appendChild(label);
-    drops.push({ item, group, shard, label, from: new THREE.Vector3(x, 0.3, z), to, born: clock.elapsedTime });
+    drops.push(d);
     if (item.rarity >= 3) {
       flashLight(to.x, 2, to.z, item.rarity === 4 ? 0xe690ff : 0xff8b3d, 8, 1.0);
       burst(to.x, 1, to.z, 60, R.beam, { speed: 4, life: 1.2, size: 0.25, gravity: 0, up: 3 });
@@ -2016,18 +2128,109 @@ function start() {
       dusts.push({ mesh, value: Math.floor(amount / motes) + (i < amount % motes ? 1 : 0), seed: Math.random() * 6, speed: 0 });
     }
   }
+  function hopHeight(t, rarity) {
+    const h = 1.2 + rarity * 0.15;
+    if (t < T_ARC) { const u = t / T_ARC; return 4 * h * u * (1 - u); }
+    if (t < T_ARC + T_B1) { const u = (t - T_ARC) / T_B1; return 4 * 0.16 * u * (1 - u); }
+    if (t < T_ARC + T_B1 + T_B2) { const u = (t - T_ARC - T_B1) / T_B2; return 4 * 0.04 * u * (1 - u); }
+    return 0;
+  }
+  function landDrop(d) {
+    d.landed = true;
+    d.landedAt = clock.elapsedTime;
+    const R = Loot.RARITIES[d.item.rarity];
+    burst(d.to.x, 0.1, d.to.z, 6 + d.item.rarity * 3, DUST, { speed: 1.4, life: 0.5, size: 0.16, gravity: -0.5, up: 0.4 });
+    if (R.beam) burst(d.to.x, 0.35, d.to.z, 8 + d.item.rarity * 4, R.beam, { speed: 2, life: 0.4, size: 0.1, gravity: 0, up: 1 });
+  }
+  // walked over: the item lifts, then zips into the hero; a token of it then flies into the Bag
+  function collect(d, now) {
+    const R = Loot.RARITIES[d.item.rarity];
+    if (d.beam) {
+      d.group.remove(d.beam);
+      d.beam.material.dispose();
+    }
+    d.label.remove();
+    collecting.push({ d, t0: now, from: d.group.position.clone() });
+    flashLight(d.to.x, 0.8, d.to.z, new THREE.Color(...(R.beam || dullGlow)).multiplyScalar(0.35).getHex(), 2 + d.item.rarity, 0.25);
+  }
+  function arriveCollected(d, hp) {
+    const R = Loot.RARITIES[d.item.rarity];
+    burst(hp.x, 1.2, hp.z, 10 + d.item.rarity * 6, R.beam || dullGlow, { speed: 2.2 + d.item.rarity * 0.5, life: 0.35, size: 0.12, gravity: 0, up: 0.5 });
+    const s = toScreen(hp.x, 1.2, hp.z);
+    const el = document.createElement('div');
+    el.className = 'flyToken';
+    el.style.color = el.style.background = R.color;
+    overlay.appendChild(el);
+    const bag = document.getElementById('bagBtn').getBoundingClientRect();
+    tokens.push({ el, item: d.item, x0: s.x, y0: s.y, x1: bag.left + bag.width / 2, y1: bag.top + bag.height / 2, t: 0 });
+  }
+  function bagGot(item) {
+    const R = Loot.RARITIES[item.rarity];
+    const bag = document.getElementById('bagBtn');
+    bag.style.setProperty('--got', R.color);
+    bag.classList.remove('got');
+    void bag.offsetWidth;   // restart the pulse
+    bag.classList.add('got');
+    let feed = document.getElementById('pickFeed');
+    if (!feed) {
+      feed = document.createElement('div');
+      feed.id = 'pickFeed';
+      document.body.appendChild(feed);
+    }
+    const line = document.createElement('div');
+    line.textContent = '+ ' + item.name;
+    line.style.color = R.color;
+    feed.appendChild(line);
+    while (feed.children.length > 5) feed.firstChild.remove();
+    setTimeout(() => line.classList.add('out'), 2600);
+    setTimeout(() => line.remove(), 3200);
+  }
   function updateLoot(dt, now, hp) {
+    // hovering: the item's circle and name light up and the cursor changes (placeholder until Dan draws cursors)
+    const cg = labelHover ? null : cursorGround();
+    let hov = labelHover;
+    if (!hov && cg) {
+      let best = 0.35;
+      for (const d of drops) {
+        const dd = Math.hypot(cg.x - d.to.x, cg.z - d.to.z) - d.size;
+        if (d.landed && dd < best) { best = dd; hov = d; }
+      }
+    }
+    if (hov !== hoverDrop) {
+      if (hoverDrop) hoverDrop.label.classList.remove('hover');
+      if (hov) hov.label.classList.add('hover');
+      hoverDrop = hov;
+      renderer.domElement.style.cursor = hov ? 'pointer' : '';
+    }
     for (let i = drops.length - 1; i >= 0; i--) {
       const d = drops[i];
-      const t = Math.min(1, (now - d.born) / 0.5);
-      // a short hop out of the corpse, then it rests and slowly turns
-      d.group.position.lerpVectors(d.from, d.to, t);
-      d.group.position.y = 0.3 + Math.sin(t * Math.PI) * 1.2;
+      const age = now - d.born;
+      // out of the corpse in one arc (tumbling), two small bounces, then it rests and slowly turns
+      const k = 1 - Math.pow(1 - Math.min(1, age / (T_ARC + T_B1)), 2);
+      d.group.position.lerpVectors(d.from, d.to, k);
+      d.group.position.y = 0.3 + hopHeight(age, d.item.rarity);
+      if (!d.landed && age >= T_ARC) landDrop(d);
+      if (!d.landed) {
+        d.shard.rotation.x += dt * 11;
+        d.shard.rotation.z += dt * 7;
+      } else {
+        d.shard.rotation.x *= Math.exp(-dt * 12);
+        d.shard.rotation.z *= Math.exp(-dt * 12);
+      }
       d.shard.rotation.y += dt * 2;
-      d.shard.position.y = t < 1 ? 0 : Math.sin(now * 2.5 + d.item.uid) * 0.05;
+      const settled = age > T_ARC + T_B1 + T_B2;
+      d.shard.position.y = settled ? Math.sin(now * 2.5 + d.item.uid) * 0.05 : 0;
+      if (d.landed) {
+        const la = now - d.landedAt;
+        const pop = la < 0.3 ? 1 + Math.sin(la / 0.3 * Math.PI) * 0.25 : 1;   // the circle snaps out with a little overshoot
+        const hot = d === hoverDrop;
+        d.foot.scale.setScalar(d.size * Math.min(1, la / 0.12) * pop * (hot ? 1.12 : 1));
+        d.foot.material.opacity = hot ? 1 : 0.6 + Math.sin(now * 2 + d.item.uid) * 0.1;
+        if (d.beam) d.beam.material.opacity = d.beam.userData.opacity * Math.min(1, la / 0.4) * (hot ? 1.5 : 1);
+      }
       d.screen = toScreen(d.group.position.x, 0.75, d.group.position.z);
       d.label.style.display = tmpV.z < 1 ? '' : 'none';
-      if (t < 1 || hero.dead) continue;
+      if (!d.landed || hero.dead) continue;
       if (Math.hypot(hp.x - d.to.x, hp.z - d.to.z) < 0.9) {
         const free = player.bag.indexOf(null);
         if (free < 0) {
@@ -2038,15 +2241,47 @@ function start() {
           continue;
         }
         player.bag[free] = d.item;
-        const R = Loot.RARITIES[d.item.rarity];
-        damageNumber(d.to.x, 1.6, d.to.z, d.item.name, R.color);
-        burst(d.to.x, 0.6, d.to.z, 14, R.beam || dullGlow, { speed: 2.5, life: 0.4, size: 0.14, gravity: 0, up: 2 });
-        scene.remove(d.group);
-        d.group.children.forEach(m => { if (m !== d.shard) m.material.dispose(); });
-        d.shard.material.dispose();
-        d.label.remove();
+        if (hoverDrop === d) hoverDrop = null;
+        if (labelHover === d) labelHover = null;
         drops.splice(i, 1);
+        collect(d, now);
         renderInventory();
+      }
+    }
+    for (let i = collecting.length - 1; i >= 0; i--) {
+      const c = collecting[i];
+      const t = now - c.t0;
+      const g = c.d.group;
+      c.d.foot.scale.multiplyScalar(1 + dt * 4);   // the circle flares out and fades
+      c.d.foot.material.opacity = Math.max(0, c.d.foot.material.opacity - dt * 4);
+      if (t < 0.1) {
+        g.position.y = c.from.y + THREE.MathUtils.smoothstep(t / 0.1, 0, 1) * 0.35;
+        c.lift = g.position.clone();
+      } else {
+        const u = Math.min(1, (t - 0.1) / 0.22);
+        g.position.lerpVectors(c.lift, tmpFocus2.set(hp.x, 1.2, hp.z), u * u);
+        c.d.shard.scale.setScalar(1 - u * 0.7);
+        if (Math.random() < 0.6) burst(g.position.x, g.position.y, g.position.z, 1, Loot.RARITIES[c.d.item.rarity].beam || dullGlow, { speed: 0.3, life: 0.25, size: 0.08, gravity: 0, up: 0 });
+        if (u >= 1) {
+          scene.remove(g, c.d.foot);
+          c.d.shard.material.dispose();
+          c.d.foot.material.dispose();
+          collecting.splice(i, 1);
+          arriveCollected(c.d, hp);
+        }
+      }
+    }
+    for (let i = tokens.length - 1; i >= 0; i--) {
+      const tk = tokens[i];
+      tk.t = Math.min(1, tk.t + dt / 0.4);
+      const u = tk.t * tk.t * (3 - 2 * tk.t);
+      // arcs up, then down into the Bag
+      tk.el.style.left = THREE.MathUtils.lerp(tk.x0, tk.x1, u) + 'px';
+      tk.el.style.top = THREE.MathUtils.lerp(tk.y0, tk.y1, u) - Math.sin(u * Math.PI) * 60 + 'px';
+      if (tk.t >= 1) {
+        tk.el.remove();
+        tokens.splice(i, 1);
+        bagGot(tk.item);
       }
     }
     // labels never overlap: nearer-the-bottom ones keep their spot, the rest stack upward (like PoE)
@@ -2363,7 +2598,7 @@ function start() {
         const mesh = new THREE.Mesh(boltGeo, boltMat);
         mesh.position.set(p.x + bx * 0.6, 1.2, p.z + bz * 0.6);
         scene.add(mesh);
-        bolts.push({ mesh, vx: bx * skill.speed, vz: bz * skill.speed, travelled: 0 });
+        bolts.push({ mesh, vx: bx * skill.speed * spellSpeed, vz: bz * skill.speed * spellSpeed, travelled: 0 });
       }
       flashLight(p.x + dirX * 0.6, 1.3, p.z + dirZ * 0.6, 0x9fc4ff, 3, 0.15);
     } else if (key === 'e') {
@@ -2923,7 +3158,9 @@ function start() {
     const hp = hero.holder.position;
     const g = boss.root.position;
     // (from a little to the side, so the hero stands small in one corner of the frame and the Warden fills it)
-    playCinematic(() => tmpFocus.set(g.x, 2.6, g.z), Math.atan2(hp.x - g.x, hp.z - g.z) + 0.55, -4, 11, BOSS_INTRO);
+    // the smoke wraith hunches forward and is offset from the Warden's root, so frame its chest and head instead
+    const bossFocus = () => (smokeBoss.visible && smokeBoss.loaded && smokeBoss.focusPoint(tmpFocus)) || tmpFocus.set(g.x, 2.6, g.z);
+    playCinematic(bossFocus, Math.atan2(hp.x - g.x, hp.z - g.z) + 0.55, -4, 11, BOSS_INTRO);
   }
   const tmpFocus = new THREE.Vector3();
   const barsEl = document.getElementById('bars');
@@ -3209,6 +3446,7 @@ function start() {
     const now = clock.elapsedTime;
     const hp = hero.holder.position;
     let moving = false;
+    updateAim(aiming && skillAim(aiming), now, aiming && cooldowns[aiming] <= now);
 
     // hero
     if (!hero.dead && !dialog) {
@@ -3508,6 +3746,7 @@ function start() {
       cineV.set(f.x + Math.sin(cine.yaw) * Math.cos(cp) * cine.dist, f.y + Math.sin(cp) * cine.dist, f.z + Math.cos(cine.yaw) * Math.cos(cp) * cine.dist);
       camera.position.lerp(cineV, w);
       lookTarget.lerp(f, w);
+      cine.w = w;
       if (t >= 1) {
         cine = null;
         letterbox(false);
@@ -3537,6 +3776,8 @@ function start() {
   const centerOf = e => new THREE.Vector3(e.root.position.x, e.root.position.y + (e.type === 'wisp' ? 0 : e.hitY), e.root.position.z);
   const spells = createSpells({
     scene, camera, renderer, orbs, walkable,
+    blocked: p => obstacles.some(ob => Math.hypot(ob.x - p.x, ob.z - p.z) < ob.r),
+    spellSpeed: () => spellSpeed,
     quality: () => quality.particles,
     castPoint: () => hero.leftHand.getWorldPosition(new THREE.Vector3()),
     heroPos: () => hero.holder.position,
@@ -3660,7 +3901,9 @@ function start() {
         dofQuad.material.uniforms.strength.value = settings.look === 'hd2d' ? 1 : 0.45;
         renderer.setRenderTarget(sceneTarget);
         renderer.render(scene, camera);
-        dofQuad.material.uniforms.focus.value = camera.position.distanceTo(hero.holder.position);
+        // sharp on the hero; in a cutscene the focus shifts to what the shot is about (the boss was blurred)
+        const heroD = camera.position.distanceTo(hero.holder.position);
+        dofQuad.material.uniforms.focus.value = cine ? THREE.MathUtils.lerp(heroD, camera.position.distanceTo(cine.focus()), cine.w || 0) : heroD;
         renderer.setRenderTarget(hdTarget);
         dofQuad.render(renderer);
       } else {
@@ -3702,7 +3945,7 @@ function start() {
   window.addEventListener('resize', onResize);
 
   window.proto = { setSpellLook, inkWarden, smokeBoss, slimeMobs, setMobs, damageEnemy, hero, enemies, boss, quest, player, setClass, spells, stats: () => stats, gainXp, dropItem, toggleInventory, refreshStats, useSkill, pointer, camera, setPreset, setLook, setQuality, renderer, obstacles,
-    talk: talkToLumen, advance: () => dialog && advanceDialog(), cam, now: () => clock.elapsedTime,
+    talk: talkToLumen, advance: () => dialog && advanceDialog(), cam, now: () => clock.elapsedTime, aim: (k) => { aiming = k; }, drops,
     sizes: () => Object.fromEntries(MODEL_IDS.map(id => [id, modelSize(id).size.toArray().map(v => +v.toFixed(2))])),
     moveTo: (x, z) => { hero.target = new THREE.Vector3(x, 0, z); },
     teleport: (x, z) => { hero.holder.position.set(x, 0, z); cam.focus.set(x, 1, z); } };

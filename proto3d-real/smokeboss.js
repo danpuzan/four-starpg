@@ -212,6 +212,12 @@ export function createSmokeBoss({ scene, boss, camera }) {
   return {
     group,
     get loaded() { return loaded; },
+    // where a camera should look: between the chest and the head, wherever the hunch and the pose put them
+    focusPoint(out) {
+      if (!bones.chest || !bones.head) return null;
+      const h = bones.head.getWorldPosition(new THREE.Vector3());
+      return bones.chest.getWorldPosition(out).lerp(h, 0.5);
+    },
     get visible() { return group.visible; },
     set visible(v) {
       group.visible = v;
