@@ -100,7 +100,11 @@ export function createSlimeMobs({ scene }) {
     loading = true;
     new GLTFLoader().load(URL, (gltf) => {
       src = gltf.scene;
-      gltf.animations.forEach((c) => { clips[c.name] = c.name === 'death' ? c : lockRootMotion(c); });
+      // which way is "up" for the hips: the biggest part of their resting offset (the walk's forward drift is bigger
+      // than its height, so guessing per clip picked the wrong axis and the slimes snapped back every step cycle)
+      let up = 1;
+      src.traverse((o) => { if (/Hips$/.test(o.name)) { const a = o.position.toArray().map(Math.abs); up = a.indexOf(Math.max(...a)); } });
+      gltf.animations.forEach((c) => { clips[c.name] = c.name === 'death' ? c : lockRootMotion(c, up); });
       waiting.forEach(attach);
       waiting.clear();
       // warm up: draw one drip, splat and puddle blob out of sight for a frame, so their shaders compile now
@@ -114,12 +118,10 @@ export function createSlimeMobs({ scene }) {
 
   // Mixamo walks travel forward on their own; the game moves the mob, so pin the hips over the feet.
   // (The death keeps its motion, so it really falls back, and the puddle wells up where it lands.)
-  function lockRootMotion(clip) {
+  function lockRootMotion(clip, up) {
     clip.tracks.forEach((t) => {
       if (!/Hips\.position$/.test(t.name)) return;
-      const v = t.values;
-      const mean = [0, 1, 2].map(k => { let s = 0; for (let i = k; i < v.length; i += 3) s += v[i]; return s / (v.length / 3); });
-      const up = mean.map(Math.abs).indexOf(Math.max(...mean.map(Math.abs)));   // the height axis keeps its bob
+      const v = t.values;   // the height axis keeps its bob; the other two stay where the clip starts
       for (let i = 0; i < v.length; i += 3) for (let k = 0; k < 3; k++) if (k !== up) v[i + k] = v[k];
     });
     return clip;

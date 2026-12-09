@@ -164,7 +164,8 @@ export function createMocapHero({ holder, runSpeed, mats, url = XBOT, dressable 
   let requested = false;
   const load = () => new GLTFLoader().load(url, (gltf) => {
     const model = gltf.scene;
-    model.rotation.y = Math.PI;   // the mannequin faces -z; the hero faces +z
+    // the hero faces +z: the X Bot mannequin already does, the sample soldier faces -z (Dan saw the wanderer run backwards)
+    model.rotation.y = url === SOLDIER ? Math.PI : 0;
     model.traverse((o) => {
       if (o.isMesh) {
         o.castShadow = true;

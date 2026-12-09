@@ -12,6 +12,9 @@ CLIPS = [a.rsplit('=', 1) for a in args[3:]]
 MAP = {'hips': 'Hips', 'spine': 'Spine', 'chest': 'Spine2', 'neck': 'Neck', 'head': 'Head',
        'f_clav': 'LeftShoulder', 'f_arm': 'LeftArm', 'f_fore': 'LeftForeArm', 'f_hand': 'LeftHand',
        'b_clav': 'RightShoulder', 'b_arm': 'RightArm', 'b_fore': 'RightForeArm', 'b_hand': 'RightHand'}
+# how much of each Mixamo turn the wraith takes: the zombie stands upright, the wraith is hunched, so full-strength
+# hips/spine turns stretched it into a tall column at the top of the wind-up
+STRENGTH = {'hips': 0.2, 'spine': 0.3, 'chest': 0.4, 'neck': 0.5, 'head': 0.6}
 ORDER = ['hips', 'spine', 'chest', 'neck', 'head', 'f_clav', 'f_arm', 'f_fore', 'f_hand', 'b_clav', 'b_arm', 'b_fore', 'b_hand']
 # the wraith faces about (-0.86, -0.51) in Blender's ground plane; Mixamo characters face -Y
 FACE = math.atan2(-0.51, -0.86) - math.atan2(-1, 0)
@@ -47,6 +50,7 @@ for path, name in CLIPS:
             m = MAP[w]
             delta = bone_world_q(src, pre(m)) @ ref[w].inverted()
             delta = TURN @ delta @ TURN.inverted()                    # the move, turned to face the wraith's way
+            delta = Quaternion().slerp(delta, STRENGTH.get(w, 1.0))
             want = delta @ rest[w]                                    # applied on top of the wraith's hunch
             pb = rig.pose.bones[w]
             cur = rig.matrix_world.inverted() @ (rig.matrix_world @ pb.matrix)

@@ -142,6 +142,10 @@ export function createSmokeBoss({ scene, boss, camera }) {
   // ---- the body ----
   const bones = {};
   const rest = {};
+  const base = {};          // this frame's pose from the captured moves, before the springs add on top
+  let mixer = null;
+  const act = {};
+  let slamFor = null;       // the boss attack the heavy slam clip is playing for
   let loaded = false;
   let loading = false;
   const load = () => {
@@ -162,6 +166,13 @@ export function createSmokeBoss({ scene, boss, camera }) {
         }
       });
       model.add(root);
+      // Mixamo moves retargeted onto this rig (tools/blender/retarget_wraith.py): a breathing idle and a heavy slam
+      if (gltf.animations.length) {
+        mixer = new THREE.AnimationMixer(root);
+        gltf.animations.forEach((c) => { act[c.name] = mixer.clipAction(c); });
+        if (act.heavy) { act.heavy.setLoop(THREE.LoopOnce); act.heavy.clampWhenFinished = true; }
+        if (act.idle) act.idle.play();
+      }
       loaded = true;
     }, undefined, (e) => console.warn('smoke boss: could not load', URL, e));
   };
@@ -182,14 +193,15 @@ export function createSmokeBoss({ scene, boss, camera }) {
   const turn = (name, ang) => {
     const b = bones[name];
     if (!b) return;
-    b.quaternion.copy(rest[name]);
+    const from = base[name] || rest[name];
+    b.quaternion.copy(from);
     if (!ang.x && !ang.y && !ang.z) return;
     b.parent.updateWorldMatrix(true, false);
     b.parent.getWorldQuaternion(pq);
     group.getWorldQuaternion(tmpQ);
     const world = tmpQ.clone().multiply(new THREE.Quaternion().setFromEuler(tmpE.set(ang.x, ang.y, ang.z))).multiply(tmpQ.clone().invert());
     // local = parentWorld^-1 * world * parentWorld * rest
-    b.quaternion.copy(pq.clone().invert().multiply(world).multiply(pq).multiply(rest[name]));
+    b.quaternion.copy(pq.clone().invert().multiply(world).multiply(pq).multiply(from));
   };
 
   const prev = new THREE.Vector3();
@@ -252,6 +264,27 @@ export function createSmokeBoss({ scene, boss, camera }) {
       });
 
       if (!loaded) return;
+      // ---- captured moves first: the heavy slam is timed so the blade lands when the slam's windup ends ----
+      let slam = 0;
+      if (mixer) {
+        const atk = boss.attack;
+        if (atk && atk.kind === 'slam' && slamFor !== atk && act.heavy) {
+          slamFor = atk;
+          act.heavy.reset();
+          act.heavy.timeScale = (47 / 30) / Math.max(0.3, atk.windup);
+          act.heavy.setEffectiveWeight(1);
+          act.heavy.fadeIn(0.15);
+          act.heavy.play();
+        }
+        if (act.heavy) {
+          // once the slam has played out, ease back into the idle
+          if (act.heavy.paused && !act.heavy.fading) { act.heavy.fadeOut(0.4); act.heavy.fading = true; }
+          if (act.heavy.isRunning()) act.heavy.fading = false;
+          slam = act.heavy.getEffectiveWeight();
+        }
+        mixer.update(dead ? 0 : dt);
+        for (const n in bones) base[n] = bones[n].quaternion.clone();
+      }
       // ---- body motion: everything below is a target, then a spring per joint ----
       const breath = Math.sin(t * 1.3);
       const sway = Math.sin(t * 0.7);
@@ -278,18 +311,20 @@ export function createSmokeBoss({ scene, boss, camera }) {
       turn('head', v3(head.x * 0.6, head.y * 0.6, head.z * 0.5));
       // arms: the Warden's pose numbers (0 = hanging, about -3 = overhead) swing the shoulders forward/up;
       // the forearm and hand lag behind, which gives the whip at the end of a swing
-      const armsOut = pose.armsOut;
-      const fa = spring('f_arm', v3(pose.rArm * 0.55 - armsOut * 0.2 + breath * 0.03, 0, -armsOut * 0.6), dt, 70, 8);
+      const armsOut = pose.armsOut * (1 - slam);
+      const armR = pose.rArm * (1 - slam);
+      const armL = pose.lArm * (1 - slam);
+      const fa = spring('f_arm', v3(armR * 0.55 - armsOut * 0.2 + breath * 0.03, 0, -armsOut * 0.6), dt, 70, 8);
       const ff = spring('f_fore', fa.clone().multiplyScalar(0.6), dt, 45, 6);
       const fh = spring('f_hand', ff.clone().multiplyScalar(0.5), dt, 35, 5);
       turn('f_arm', fa);
-      turn('f_fore', v3(ff.x * 0.6 - 0.1 * Math.max(0, -pose.rArm), 0, ff.z * 0.4));
+      turn('f_fore', v3(ff.x * 0.6 - 0.1 * Math.max(0, -armR), 0, ff.z * 0.4));
       turn('f_hand', v3(fh.x * 0.4, 0, fh.z * 0.3));
-      const ba = spring('b_arm', v3(pose.lArm * 0.55 - armsOut * 0.2 - breath * 0.03 + sway * 0.04, 0, armsOut * 0.6), dt, 70, 8);
+      const ba = spring('b_arm', v3(armL * 0.55 - armsOut * 0.2 - breath * 0.03 + sway * 0.04, 0, armsOut * 0.6), dt, 70, 8);
       const bf = spring('b_fore', ba.clone().multiplyScalar(0.6), dt, 45, 6);
       const bh = spring('b_hand', bf.clone().multiplyScalar(0.5), dt, 35, 5);
       turn('b_arm', ba);
-      turn('b_fore', v3(bf.x * 0.6 - 0.1 * Math.max(0, -pose.lArm), 0, bf.z * 0.4));
+      turn('b_fore', v3(bf.x * 0.6 - 0.1 * Math.max(0, -armL), 0, bf.z * 0.4));
       turn('b_hand', v3(bh.x * 0.4, 0, bh.z * 0.3));
       // a flinch when hit
       if (boss.pulse > 0.01) turn('chest', v3(spine.x * 0.5 - boss.pulse * 0.12, spine.y, spine.z * 0.4));
