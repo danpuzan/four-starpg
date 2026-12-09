@@ -90,3 +90,108 @@ taste of story). Studios build it before scaling content, because adding maps mu
 
 **Already done this week (for reference):** skillshots, aim previews, boss camera, pickup feel, HUD, spell
 look pass, attack heights, parry, enemy damage tuning.
+
+## 5. Critical review of everything built so far (12/09)
+Dan: "review EVERY part of it - what is missing, and what is bad about what we have so far". Claude's review,
+checked against the code. Severity: High = undermines the core, Med = noticeable, Low = polish.
+
+### Combat and controls
+| Sev | Problem |
+|---|---|
+| High | **The defensive answers can be held forever.** Holding Z dodges every high blow, holding B cuts every mid blow to 30%, and both can be held at once; Space can be re-pressed on landing, so you are airborne about 85% of the time. Reading heights stops mattering. Needs costs: duck as a short timed action with a brief recovery, block drains a stamina/posture meter, a small recovery after a jump, no block while ducking. |
+| High | **Game clock bug:** hit-stop and the parry slow motion freeze movement and effects but not enemy wind-ups or cooldowns (those read real time), so enemies keep winding up during your freeze. Needs one game clock. |
+| High | **Click-to-move vs precise defense.** Dodging telegraphs by clicking the ground is imprecise; Path of Exile 2 moved to WASD for this reason. Worth a WASD test (an option noted on 12/06). |
+| Med | B is a stretch for the left hand while it also covers Q W E R T G, Space and Z (Dan picked B; test it). |
+| Med | Hold-to-aim, release-to-cast adds a beat of delay to every spell; many games offer quick cast (cast on press, preview only while held). |
+| Med | Slash roots you for 0.5 s and Nova for 0.4 s: you can jump but not step out, which can feel unfair against heights. |
+| Med | The hero has no hit reaction (no flinch or stagger) when struck; only numbers and a shake. |
+| Med | Each enemy's height pattern is fixed (mid, low, high, mid): good for learning, predictable after a minute. |
+| Low | Parry only exists on hollows and slimes; the boss and missiles offer none. |
+
+### Enemies and the boss
+| Sev | Problem |
+|---|---|
+| High | **Three enemy types with one behavior each.** Hollows and slimes walk straight in and swing; wisps orbit and shoot. None asks a distinct question, flanks, retreats, guards or reacts to your stance. |
+| Med | Champions are only bigger, tougher and (now) harder-hitting; no special ability. |
+| Med | **The boss predates attack heights:** one low (cleave), one red area (slam), mid missiles; no high, no parry, no designed punish windows, no posture. |
+| Med | The Smoke Wraith is a skin over the Warden's hidden rig; its hunched, offset body may not match where hits register. |
+| Low | WoW-style leash and evade make kiting cheap, and enemies heal to full. |
+
+### Classes and spells
+| Sev | Problem |
+|---|---|
+| High | **Only Vanguard is a class.** Elementalist (5 spells), Fortune (3) and Mirror (3) are visual tests: no progression, no resource, no passive, picked from a debug button. |
+| High | **Spell effects use the same colors as attack warnings.** Fire and scorch marks are orange like LOW, Solar Lance's gold circle looks like MID, Eclipse is violet like HIGH. In a busy fight your own spells can hide or fake an enemy warning. Needs a rule: player effects never use telegraph colors on the ground, or telegraphs draw on top with a distinct edge. |
+| Med | Mirror Ward only reflects missiles, but this map is mostly melee, so it rarely does anything. |
+| Med | Fortune's Luck builds from only one spell; the Orrery's big outcome still blows the screen white. |
+| Med | Mirror has two overlapping movement abilities (Dash and Glass Step); Dash's future is open (Dan). |
+| Low | Glacial Arc's fork and Prism Lance's splits still auto-target (fine as secondary effects, but inconsistent). |
+
+### Loot, items and progression
+| Sev | Problem |
+|---|---|
+| High | **No build choices.** Leveling only raises numbers; skills never change; no tree, chips or sockets yet. |
+| High | **Half the item powers only work for Vanguard** (Twin Moon = Slash, Shattered Sky = Starbolt, Ember Heart = Nova). For the other classes those chase items do nothing. |
+| High | **Stardust has no use.** Salvage gives it; nothing spends it. |
+| Med | Item stats are generic "+X damage / +X%" lines (Dan already flagged the borrowed look); ten affixes, mostly flat numbers. |
+| Med | Items have no visuals (a floating diamond), and equipping never changes how the hero looks. |
+| Med | Ground item labels are still black PoE-style boxes; the pickup effects may be overdone (Dan's note). |
+| Med | Level cap 20, but the map's content ends around level 5; the XP curve and item levels aren't tuned to a run. |
+| Low | The bag is 24 text cells with no icons. |
+
+### Health, death and stakes
+| Sev | Problem |
+|---|---|
+| High | **No healing decision.** Life refills quickly 3 s after combat, so every fight starts full; no potions or flasks. |
+| Med | **Death costs nothing:** you wake at the fire with everything, and the boss resets. |
+
+### World, quest and story
+| Sev | Problem |
+|---|---|
+| Med | Small linear map (about 38 x 94 m, 6 packs, about 14 enemies plus the boss); a full run takes around 10 minutes. |
+| Med | The quest is fetch-three-then-boss; one NPC, click-through dialogue, no choices, no secrets worth finding. |
+| Med | The theme (wishes on stars) barely shows in play; the hero has no name, voice or motive on screen. |
+| Med | **Mixed art sources clash:** photo-scanned rocks, code-built hollows and hero, AI-textured slime and wraith. Dan rejected the KayKit test for the same reason. |
+| Low | No interactables besides fragments, nothing breakable, little ambient life. |
+
+### UI and onboarding
+| Sev | Problem |
+|---|---|
+| High | **No tutorial:** the controls live in the small print of a debug panel. |
+| Med | **The debug panel is open by default** and covers the left side, including the new moon HUD. |
+| Med | Fights get cluttered: damage numbers, labels, height cues, the parry bar, ground marks and big spell effects all compete. |
+| Med | No pause menu, settings (keys, volume, quality), quest log or map; panel settings reset on reload. |
+| Low | Small text (10-12 px) in several places. |
+
+### Sound
+| Sev | Problem |
+|---|---|
+| High | **No sound or music at all.** Every reference game and game-feel guide treats sound as half of impact; a parry without a clang is half a parry. |
+
+### Tech
+| Sev | Problem |
+|---|---|
+| High | `main.js` is about 4,200 lines; enemies, attacks, items and spells are code, not data. Every new map or mob costs more than it should. |
+| Med | Heavy for a browser: about 3.2M triangles a frame, a first-load shader stall, an 8.8 MB wraith, physical-material slimes, no level of detail. |
+| Med | No saving. |
+| Low | Only headless CPU tests on the VM; real performance and feel are only checked by Dan. |
+
+### Decisions still open
+Pillars, stats, Dash vs movement spells, Brawler, the parry unlock level, stardust's role, the hero's look, saving.
+Each one blocks part of the list above.
+
+### What is strong (keep)
+- Attack heights with colored cues: a real identity, more readable than Sekiro from this camera.
+- Hit feel (hit-stop, recoil, the parry beat) and the moonlit look.
+- The drawing -> Hunyuan -> Blender -> Mixamo -> game pipeline works.
+- Skillshots with aim previews, star-count rarity, the moon HUD.
+
+### Fix order (proposal)
+1. Defense costs + one game clock (the two High combat problems; small code).
+2. Telegraph vs spell color rule; debug panel closed by default.
+3. Sound pass (CC0 packs).
+4. Three enemy roles + a boss rework around heights + posture.
+5. Stats + build choice (chips) + a stardust sink + healing flasks + class-neutral item powers.
+6. Tutorial beats with Lumen.
+7. Refactor into data + modules, then saving.
+8. An art-consistency decision (one source per element), then new maps.
