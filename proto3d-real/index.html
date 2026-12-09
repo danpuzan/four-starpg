@@ -419,13 +419,62 @@
     #inv .left {
       flex: 1 1 220px;
     }
-    #bag {
+    #bag, #stash {
       flex: 0 0 auto;
       display: grid;
       grid-template-columns: repeat(6, 40px);
       gap: 4px;
       align-content: start;
     }
+    /* "Travel to ...?" when you click a portal */
+    #travelAsk {
+      display: none;
+      position: absolute;
+      left: 50%;
+      top: 30%;
+      transform: translateX(-50%);
+      padding: 14px 18px;
+      background: linear-gradient(#11131f, #0c0d16);
+      border: 1px solid rgba(233, 228, 207, 0.35);
+      outline: 1px solid rgba(233, 228, 207, 0.12);
+      outline-offset: 3px;
+      color: #c9cce0;
+      font: 15px var(--hudFace);
+      text-align: center;
+      z-index: 13;
+    }
+    #travelAsk b { color: var(--starlight); font-weight: normal; }
+    #travelAsk .row { display: flex; gap: 10px; justify-content: center; margin-top: 10px; }
+    #travelAsk button { padding: 6px 16px; background: #161827; color: var(--moon); border: 1px solid #343850; font: 14px var(--hudFace); cursor: pointer; }
+    #travelAsk button:hover { border-color: var(--starlight); }
+    #stashWrap { display: none; margin-top: 12px; border-top: 1px solid #2a2836; padding-top: 10px; }
+    /* the hub's Stardust Merchant */
+    #shop {
+      display: none;
+      position: absolute;
+      left: 50%;
+      top: 18%;
+      transform: translateX(-50%);
+      width: min(420px, calc(100vw - 32px));
+      box-sizing: border-box;
+      padding: 14px 16px;
+      background: linear-gradient(#11131f, #0c0d16);
+      border: 1px solid rgba(233, 228, 207, 0.35);
+      outline: 1px solid rgba(233, 228, 207, 0.12);
+      outline-offset: 3px;
+      color: #c9cce0;
+      z-index: 12;
+    }
+    #shop .ihead { display: flex; justify-content: space-between; font: 15px var(--hudFace); color: var(--moon); letter-spacing: 1px; }
+    #shop .ihead span { font: 11px Georgia, serif; color: #8d90a6; }
+    #shop .say { font-style: italic; color: #a9acc0; margin: 8px 0; }
+    #shop .dust b { color: #9fc4ff; }
+    #shop .wares { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 6px; margin: 10px 0 6px; }
+    #shop button { display: flex; flex-direction: column; gap: 2px; padding: 7px 8px; background: #161827; color: var(--moon);
+      border: 1px solid #343850; font: 13px var(--hudFace); cursor: pointer; text-align: left; }
+    #shop button span { font: 11px Georgia, serif; color: #9fc4ff; }
+    #shop button:hover:not([disabled]) { border-color: var(--starlight); }
+    #shop button[disabled] { opacity: 0.45; cursor: default; }
     .cell {
       width: 40px;
       height: 40px;
@@ -700,6 +749,10 @@
     <div class="cols">
       <div class="left"><div id="equip"></div><div id="charStats"></div></div>
       <div id="bag"></div>
+    </div>
+    <div id="stashWrap">
+      <div class="ihead">STASH <span>click an item to move it between your bag and the stash</span></div>
+      <div id="stash"></div>
     </div>
   </div>
   <div id="tip"></div>

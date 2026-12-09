@@ -24,6 +24,8 @@ import { createTelegraph } from './telegraph.js';
 import { createAimView } from './aimview.js';
 import { createDefense } from './defense.js';
 import { createCues } from './cues.js';
+import { createHub, buildHomePortal, buildRiftPortal } from './hub.js';
+import { SHOP, STASH_SIZE } from './data/hub.js';
 // game content and tuning live in data/ (12/09: content is data, code is systems)
 import { HERO, SKILLS, HEIGHT, PARRY } from './data/combat.js';
 import { ENEMY, ATTACKS, BOSS, BOSS_ATTACKS } from './data/enemies.js';
@@ -76,6 +78,8 @@ const TEX = {
   cobble: pbr('mossy_cobblestone'),
   wall: pbr('castle_wall_slates'),
   leaves: pbr('forest_leaves_02', 'diffuse'),
+  brickFloor: pbr('brick_pavement'),   // the hub town (hub.js)
+  brickWall: pbr('castle_brick_07'),
 };
 let hdrTexture = null;
 new RGBELoader(manager).load('hdri/rogland_moonlit_night_1k.hdr', (t) => { hdrTexture = t; });
@@ -1211,6 +1215,7 @@ function start() {
     });
   }
   function objective() {
+    if (inHub(hero.holder.position) && quest.stage < 5) return 'Step through the North Star portal';
     switch (quest.stage) {
       case 0: return 'Speak with Elder Lumen at the campfire';
       case 1: return `Gather the star fragments (${quest.fragments}/3)`;
@@ -1222,6 +1227,10 @@ function start() {
   }
   // where the guiding starlight points
   function objectivePos() {
+    if (inHub(hero.holder.position)) {
+      const north = hub.portals.find(p => p.id === 'north');
+      return quest.stage < 5 ? { x: north.x, z: north.z } : null;
+    }
     if (quest.stage === 0 || quest.stage === 4) return LUMEN_POS;
     if (quest.stage === 1) {
       const hp = hero.holder.position;
@@ -1315,6 +1324,19 @@ function start() {
     e.maxHp = Math.round(ENEMY[e.type].hp * (on ? REWARD.champion.hp : 1));
     e.hp = e.maxHp;
   }
+  // ---------- the hub town (hub.js, data/hub.js) and the portal home from this map ----------
+  // The hub sits far east in the same world (no loading); portals fade out and move you between the two.
+  const hub = createHub({ scene, tex: { floor: TEX.brickFloor, wall: TEX.brickWall, roof: TEX.wall }, models, obstacles });
+  const homePortal = buildHomePortal({ scene, tex: { wall: TEX.brickWall }, obstacles });
+  // Dan 12/09: when the guardian falls, a rift portal home opens in its arena
+  const riftPortal = buildRiftPortal({ scene, x: ARENA.x + 6.5, z: ARENA.z - 5 });
+  const inHub = p => hub.contains(p);
+  // the game starts in the hub (?map=ruins starts by Lumen's camp, as before)
+  if (params.get('map') !== 'ruins') {
+    hero.holder.position.set(hub.spawn.x, 0, hub.spawn.z);
+    cam.focus.set(hub.spawn.x, 1, hub.spawn.z);
+  }
+
   // the packs come from data/world.js
   for (const p of PACKS) p.at.forEach(([x, z]) => addEnemy(p.type, x, z, p.pack));
   const bossAdds = BOSS_ADDS.at.map(([x, z]) => addEnemy(BOSS_ADDS.type, x, z, 'boss', true));
@@ -1684,6 +1706,19 @@ function start() {
     if (p) {
       // clicking on Elder Lumen walks over and talks to him
       hero.wantTalk = Math.hypot(p.x - LUMEN_POS.x, p.z - LUMEN_POS.z) < 1.4;
+      // clicking a portal walks to it (if needed) and asks whether to travel
+      const pt = portalNear(p, 2.0);
+      if (pt) {
+        const hp = hero.holder.position;
+        if (Math.hypot(hp.x - pt.x, hp.z - pt.z) < 2.6) {
+          askTravel(pt);
+          mouseHeld = false;
+          return;
+        }
+        wantPortal = pt;
+      } else {
+        wantPortal = null;
+      }
       for (let i = 0; i < 10; i++) {
         const a = (i / 10) * Math.PI * 2;
         emit({ x: p.x + Math.cos(a) * 0.3, y: 0.08, z: p.z + Math.sin(a) * 0.3, vx: Math.cos(a) * 0.7, vz: Math.sin(a) * 0.7,
@@ -1715,8 +1750,15 @@ function start() {
   window.addEventListener('keydown', (e) => {
     const k = e.key.toLowerCase();
     if (k === 'f' && !e.repeat) {
+      const npc = nearbyNpc();
       if (dialog) advanceDialog();
       else if (!hero.dead && Math.hypot(hero.holder.position.x - LUMEN_POS.x, hero.holder.position.z - LUMEN_POS.z) < 3.2) talkToLumen();
+      else if (!hero.dead && npc) useNpc(npc);
+      else if (!hero.dead && portalNear(hero.holder.position, 2.6)) askTravel(portalNear(hero.holder.position, 2.6));
+    }
+    if (k === 'escape') {
+      closeShop();
+      closeAsk();
     }
     if (dialog) return;
     if (k === ' ') e.preventDefault();   // Space would scroll the page
@@ -1742,7 +1784,12 @@ function start() {
   });
   promptEl.addEventListener('pointerdown', (e) => {
     e.stopPropagation();
-    if (!dialog && !hero.dead) talkToLumen();
+    if (dialog || hero.dead) return;
+    const npc = nearbyNpc();
+    const pt = portalNear(hero.holder.position, 2.6);
+    if (npc) useNpc(npc);
+    else if (pt && Math.hypot(hero.holder.position.x - LUMEN_POS.x, hero.holder.position.z - LUMEN_POS.z) >= 3.2) askTravel(pt);
+    else talkToLumen();
   });
   // a little zoom only; the angle itself never changes
   window.addEventListener('wheel', (e) => {
@@ -2280,6 +2327,12 @@ function start() {
     document.getElementById('equip').innerHTML = eq;
     document.getElementById('bag').innerHTML = player.bag.map((it, i) =>
       '<div class="cell' + (it ? ' r' + it.rarity : '') + '" data-bag="' + i + '">' + cellHtml(it) + '</div>').join('');
+    // the hub's stash, shown under the bag while it is open
+    document.getElementById('stashWrap').style.display = stashOpen ? 'block' : 'none';
+    if (stashOpen) {
+      document.getElementById('stash').innerHTML = player.stash.map((it, i) =>
+        '<div class="cell' + (it ? ' r' + it.rarity : '') + '" data-stash="' + i + '">' + cellHtml(it) + '</div>').join('');
+    }
     const need = Loot.xpToNext(player.level);
     document.getElementById('charStats').innerHTML =
       '<div class="lvl">Level ' + player.level + ' <span>' + Math.floor(player.xp) + ' / ' + need + ' xp</span></div>' +
@@ -2290,6 +2343,7 @@ function start() {
   }
   function itemFromCell(el) {
     if (el.dataset.bag !== undefined) return player.bag[+el.dataset.bag];
+    if (el.dataset.stash !== undefined) return player.stash[+el.dataset.stash];
     if (el.dataset.equip) return player.equip[el.dataset.equip];
     return null;
   }
@@ -2318,7 +2372,9 @@ function start() {
         return '<div class="' + (good ? 'up' : 'down') + '">' + (dv > 0 ? '+' : '') + dv + u + ' ' + k.toLowerCase() + '</div>';
       }).join('');
       html += '<div class="cmp">If equipped:' + (diffs || '<div>no change</div>') + '</div>';
-      html += '<div class="thint">Click: equip · Right-click: salvage for ' + salvageValue(item) + ' stardust</div>';
+      html += '<div class="thint">Click: ' + (stashOpen ? 'put in the stash' : 'equip') + ' · Right-click: salvage for ' + salvageValue(item) + ' stardust</div>';
+    } else if (el.dataset.stash !== undefined) {
+      html += '<div class="thint">Click: take it into your bag</div>';
     } else {
       html += '<div class="thint">Click: take off</div>';
     }
@@ -2329,6 +2385,7 @@ function start() {
   }
   const salvageValue = item => Math.round(Loot.RARITIES[item.rarity].salvage * (1 + item.ilvl * 0.2));
   function toggleInventory(open = invEl.style.display !== 'block') {
+    if (!open) stashOpen = false;
     invEl.style.display = open ? 'block' : 'none';
     tipEl.style.display = 'none';
     renderInventory();
@@ -2351,11 +2408,22 @@ function start() {
         player.stardust += salvageValue(item);
         player.bag[i] = null;
         salvageArmed = null;
+      } else if (stashOpen) {
+        const free = player.stash.indexOf(null);   // bag -> stash
+        if (free < 0) return;
+        player.stash[free] = item;
+        player.bag[i] = null;
       } else {
         const slot = Loot.BASES[item.base].slot;
         player.bag[i] = player.equip[slot] || null;   // swap with what was worn
         player.equip[slot] = item;
       }
+    } else if (el.dataset.stash !== undefined && e.button === 0) {
+      const i = +el.dataset.stash;
+      const free = player.bag.indexOf(null);   // stash -> bag
+      if (!player.stash[i] || free < 0) return;
+      player.bag[free] = player.stash[i];
+      player.stash[i] = null;
     } else if (el.dataset.equip && e.button === 0) {
       const slot = el.dataset.equip;
       const free = player.bag.indexOf(null);
@@ -2376,6 +2444,142 @@ function start() {
     e.stopPropagation();
     toggleInventory();
   });
+
+  // ---------- travel between maps: fade out, move, fade in ----------
+  const fadeEl = document.createElement('div');
+  fadeEl.style.cssText = 'position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;z-index:14;transition:opacity 0.35s';
+  document.body.appendChild(fadeEl);
+  let travelling = false;
+  let darkWarned = 0;
+  function travel(to) {
+    if (travelling) return;
+    travelling = true;
+    hero.target = null;
+    fadeEl.style.opacity = 1;
+    setTimeout(() => {
+      const s = to === 'hub' ? hub.spawn : { x: START.x - 2, z: START.z + 1 };   // the first map: by Lumen's camp
+      hero.holder.position.set(s.x, 0, s.z);
+      hero.target = null;
+      cam.focus.set(s.x, 1, s.z);
+      closeShop();
+      fadeEl.style.opacity = 0;
+      travelling = false;
+      if (to === 'hub') showTitle('', 'The Star Hub', 2);
+    }, 380);
+  }
+  // Portals ask first (Dan 12/09): click a portal (or press F beside it) and a prompt asks whether to travel.
+  // Clicking one from afar walks you there and asks on arrival.
+  const MAP_NAMES = { hub: 'The Star Hub', ruins: 'The North Star' };
+  const askEl = document.createElement('div');
+  askEl.id = 'travelAsk';
+  document.body.appendChild(askEl);
+  let askPortal = null;
+  let wantPortal = null;
+  const allPortals = () => [...hub.portals, homePortal, ...(riftPortal.open ? [riftPortal] : [])];
+  const portalNear = (p, r) => allPortals().find(pt => Math.hypot(p.x - pt.x, p.z - pt.z) < r) || null;
+  function askTravel(pt) {
+    wantPortal = null;
+    if (!pt.to) {
+      if (gameTime - darkWarned > 2) {
+        darkWarned = gameTime;
+        toast(pt.name + ' is still dark. Its world has not been reached yet.', 3);
+      }
+      return;
+    }
+    askPortal = pt;
+    askEl.innerHTML = '<div class="q">Travel to <b>' + MAP_NAMES[pt.to] + '</b>?</div>' +
+      '<div class="row"><button data-go="1">Travel</button><button data-go="0">Stay</button></div>';
+    askEl.style.display = 'block';
+  }
+  function closeAsk() {
+    askEl.style.display = 'none';
+    askPortal = null;
+  }
+  askEl.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    const b = e.target.closest('[data-go]');
+    if (!b) return;
+    const pt = askPortal;
+    closeAsk();
+    if (b.dataset.go === '1' && pt) travel(pt.to);
+  });
+  let hoverPortal = null;
+  function updatePortals(now) {
+    const p = hero.holder.position;
+    if (askPortal && Math.hypot(p.x - askPortal.x, p.z - askPortal.z) > 4) closeAsk();   // walked away
+    if (travelling || hero.dead) return;
+    if (wantPortal && Math.hypot(p.x - wantPortal.x, p.z - wantPortal.z) < 2.6) {
+      hero.target = null;
+      askTravel(wantPortal);
+    }
+    // the hand cursor over a portal, as over an item
+    const c = cursorGround();
+    hoverPortal = c ? portalNear(c, 2.0) : null;
+    if (hoverPortal) renderer.domElement.style.cursor = 'pointer';
+    else if (!hoverDrop) renderer.domElement.style.cursor = '';
+  }
+
+  // ---------- the hub's people: the Stardust Merchant and the stash ----------
+  // The merchant is the stardust sink: pay for a random item of the slot you pick, rolled at your level with your luck.
+  player.stash = new Array(STASH_SIZE).fill(null);
+  let stashOpen = false;
+  const shopEl = document.createElement('div');
+  shopEl.id = 'shop';
+  document.body.appendChild(shopEl);
+  const shopPrice = () => SHOP.basePrice + SHOP.perLevel * player.level;
+  function renderShop() {
+    const price = shopPrice();
+    shopEl.innerHTML = '<div class="ihead">STARDUST MERCHANT <span>Esc: close</span></div>' +
+      '<p class="say">"Every star keeps a little of what was wished on it. Stardust for a wish, traveller?"</p>' +
+      '<div class="dust">Your stardust: <b>' + player.stardust + '</b></div>' +
+      '<div class="wares">' + Loot.SLOTS.map(s => '<button data-buy="' + s + '"' + (player.stardust < price ? ' disabled' : '') + '>' +
+        Loot.SLOT_NAMES[s] + '<span>' + price + ' dust</span></button>').join('') + '</div>' +
+      '<p class="small">A random ' + 'item of that kind at your level. Luck and Fortune building apply.</p>';
+  }
+  function openShop() {
+    stashOpen = false;
+    toggleInventory(false);
+    renderShop();
+    shopEl.style.display = 'block';
+  }
+  function closeShop() { shopEl.style.display = 'none'; }
+  shopEl.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    const b = e.target.closest('[data-buy]');
+    if (!b || b.disabled) return;
+    const free = player.bag.indexOf(null);
+    if (free < 0) {
+      toast('Your bag is full.', 2);
+      return;
+    }
+    player.stardust -= shopPrice();
+    const rarity = Loot.rollRarity(stats.luckPct, player.dry);
+    player.dry = rarity >= Loot.BRIGHT ? 0 : player.dry + 1;
+    const item = Loot.rollItem(player.level + 1, rarity, Math.random, b.dataset.buy);
+    player.bag[free] = item;
+    bagGot(item);
+    if (rarity >= 3) {
+      const p = hero.holder.position;
+      flashLight(p.x, 2, p.z, rarity === 4 ? 0xe690ff : 0xff8b3d, 6, 0.6);
+    }
+    renderShop();
+    renderInventory();
+  });
+  function openStash() {
+    closeShop();
+    stashOpen = true;
+    toggleInventory(true);
+  }
+  // what the F key / the prompt would use right now: Lumen, or one of the hub's people
+  function nearbyNpc() {
+    const p = hero.holder.position;
+    if (!inHub(p)) return null;
+    return hub.npcs.find(n => Math.hypot(p.x - n.x, p.z - n.z) < 2.6) || null;
+  }
+  function useNpc(n) {
+    if (n.id === 'merchant') openShop();
+    else if (n.id === 'stash') openStash();
+  }
 
   // ---------- combat ----------
   let hitStopUntil = 0;
@@ -2495,11 +2699,13 @@ function start() {
       hero.dead = true;
       hero.target = null;
       toast('You fall... and wake by the last fire you rested at.', 2.5);
+      const diedInHub = inHub(p);
       setTimeout(() => {
         hero.dead = false;
         hero.hp = stats.maxHp;
-        // past the gate you wake just inside it; before that, at Lumen's campfire
-        if (quest.stage >= 3) hero.holder.position.set(GATE.x, 0, GATE.z - 3);
+        // in the hub you wake in the square; past the gate just inside it; before that, at Lumen's campfire
+        if (diedInHub) hero.holder.position.set(hub.spawn.x, 0, hub.spawn.z);
+        else if (quest.stage >= 3) hero.holder.position.set(GATE.x, 0, GATE.z - 3);
         else hero.holder.position.set(START.x, 0, START.z);
         hero.body.rotation.set(0, 0, 0);
       }, 2200);
@@ -2868,8 +3074,9 @@ function start() {
         pos.z = o.z + (dz / d) * min;
       }
     }
-    pos.x = THREE.MathUtils.clamp(pos.x, BOUNDS.minX, BOUNDS.maxX);
-    pos.z = THREE.MathUtils.clamp(pos.z, BOUNDS.minZ, BOUNDS.maxZ);
+    const b = inHub(pos) ? hub.bounds : BOUNDS;   // each map keeps you inside its own edges
+    pos.x = THREE.MathUtils.clamp(pos.x, b.minX, b.maxX);
+    pos.z = THREE.MathUtils.clamp(pos.z, b.minZ, b.maxZ);
   }
   // a click inside a rock, wall or past the map edge walks to the nearest spot the hero can actually stand on
   function walkable(p) {
@@ -3377,6 +3584,11 @@ function start() {
       }
       if (t >= 1) {
         boss.state = 'dead';
+        // the way home opens where it fell (Dan 12/09)
+        if (!riftPortal.open) {
+          riftPortal.openNow(gameTime);
+          toast('A rift tears open in the arena: the way back to the Star Hub.', 4);
+        }
         // the Warden's hoard: the first kill always holds a Radiant, plus three Glimmering-or-better and a pile of stardust
         gainXp(REWARD.xp.boss, g);
         dropDust(g.x, g.z, 40);
@@ -3524,7 +3736,20 @@ function start() {
     turnTowards(lumen.root, ld < 7 ? Math.atan2(hp.x - LUMEN_POS.x, hp.z - LUMEN_POS.z) : Math.PI / 2, dt, 3);
     lumen.body.rotation.z = Math.sin(gameTime * 0.9) * 0.015;
     lumen.crystal.rotation.y += dt;
-    promptEl.style.display = !dialog && !hero.dead && ld < 3.2 ? 'block' : 'none';
+    // the F / click prompt: Elder Lumen, or one of the hub's people
+    const npc = nearbyNpc();
+    const nearPortal = !npc && ld >= 3.2 ? portalNear(hp, 2.6) : null;
+    promptEl.style.display = !dialog && !hero.dead && !askPortal && (ld < 3.2 || npc || nearPortal) ? 'block' : 'none';
+    const promptText = npc ? 'F / click: ' + npc.prompt + ' (' + npc.name + ')'
+      : nearPortal ? 'F / click: ' + nearPortal.name : 'F / click: Talk';
+    if (promptEl.textContent !== promptText) promptEl.textContent = promptText;
+    if (!npc && shopEl.style.display === 'block') closeShop();   // walked away from the merchant
+    if (stashOpen && !npc) toggleInventory(false);
+    // the hub and the portals between maps
+    hub.update(vdt, gameTime);
+    homePortal.update(gameTime);
+    riftPortal.update(gameTime);
+    updatePortals(now);
 
     updateEnemies(dt, now, hp);
     updateLoot(dt, now, hp);
@@ -3984,7 +4209,7 @@ function start() {
   window.addEventListener('resize', onResize);
 
   window.proto = { setSpellLook, inkWarden, smokeBoss, slimeMobs, setMobs, damageEnemy, hero, enemies, boss, quest, player, setClass, spells, stats: () => stats, gainXp, dropItem, toggleInventory, refreshStats, useSkill, pointer, camera, setPreset, setLook, setQuality, renderer, obstacles,
-    talk: talkToLumen, advance: () => dialog && advanceDialog(), cam, now: () => gameTime, aim: (k) => { aiming = k; }, drops, stance,
+    talk: talkToLumen, advance: () => dialog && advanceDialog(), cam, now: () => gameTime, aim: (k) => { aiming = k; }, drops, stance, hub, homePortal, riftPortal, travel, askTravel, openShop, openStash,
     sizes: () => Object.fromEntries(MODEL_IDS.map(id => [id, modelSize(id).size.toArray().map(v => +v.toFixed(2))])),
     moveTo: (x, z) => { hero.target = new THREE.Vector3(x, 0, z); },
     teleport: (x, z) => { hero.holder.position.set(x, 0, z); cam.focus.set(x, 1, z); } };
