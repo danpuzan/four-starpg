@@ -185,6 +185,7 @@ function wetten(mat, key, { sheen = 0.35, puddles = 0.6, scale = 0.16, streaks =
 // PoE/Ocarina"): parallax occlusion mapping from the scan's height map lifts every brick out of its mortar as the
 // camera moves; the mortar collects dirt and moss; large patches of the street change to old cobbles; a slow, large
 // colour variation breaks the tiling. Applied on top of wetten() (the floor is a flat plane: tangent space = world).
+const STREET = 'cobblestone_large_01';   // the street's scan (Poly Haven CC0, with height and AO maps)
 function streetDetail(mat, repeat) {
   const lin = (f) => {
     const t = texLoader.load(`textures/${f}`);
@@ -192,9 +193,9 @@ function streetDetail(mat, repeat) {
     t.repeat.copy(repeat);
     return t;
   };
-  const disp = lin('brick_pavement_disp_1k.jpg');
-  const ao = lin('brick_pavement_ao_1k.jpg');
-  const cobble = texLoader.load('textures/cobblestone_floor_08_diff_1k.jpg');
+  const disp = lin(`${STREET}_disp_1k.jpg`);
+  const ao = lin(`${STREET}_ao_1k.jpg`);
+  const cobble = texLoader.load('textures/brick_pavement_diff_1k.jpg');   // relaid patches
   cobble.encoding = THREE.sRGBEncoding;
   cobble.wrapS = cobble.wrapT = THREE.RepeatWrapping;
   const wet = mat.onBeforeCompile;
@@ -216,7 +217,7 @@ function streetDetail(mat, repeat) {
         vec2 parallaxUv(vec2 uv, vec3 V) {
           const int N = 16;
           float layer = 1.0 / float(N);
-          vec2 P = V.xy / max(V.z, 0.3) * 0.028;
+          vec2 P = V.xy / max(V.z, 0.3) * 0.04;
           vec2 d = P * layer;
           float depth = 0.0;
           vec2 cur = uv;
@@ -351,15 +352,16 @@ export function buildPortal({ scene, mats, obstacles, x, z, face, color, lit }) 
 
 export function createHub({ scene, tex, models, obstacles, occ }) {
   // ---- materials (Poly Haven CC0 scans) ----
-  const floorMaps = tex.floor;
-  for (const t of Object.values(floorMaps)) t.repeat.set(20, 20);
+  // the street: big irregular stone blocks (Dan's PoE reference: large, uneven slabs), patched with brick here and there
+  const floorMaps = pbr(STREET);
+  for (const t of Object.values(floorMaps)) t.repeat.set(15, 15);
   // sky reflections kept low like the first map's (0.16) so the night stays dark; the wet floor a little more,
   // and its puddles reflect the lanterns and the portals through their low roughness
   // the stones themselves only slightly damp (an all-over sheen just mirrors the grey sky); the shine lives in the puddles
   // rained on (Dan 12/09: "a slight rained-on shine to each brick"): a clear-coat water film over the stone that follows
   // every brick's shape, so lamps and braziers glint off each one while the stone under it stays matte
   const ground = wetten(new THREE.MeshPhysicalMaterial({ ...floorMaps, color: 0x66625c, envMapIntensity: 0.22,
-    normalScale: new THREE.Vector2(2.2, 2.2), clearcoat: 0.6, clearcoatRoughness: 0.16,
+    normalScale: new THREE.Vector2(2.2, 2.2), clearcoat: 0.32, clearcoatRoughness: 0.24,
     clearcoatNormalMap: floorMaps.normalMap, clearcoatNormalScale: new THREE.Vector2(1.8, 1.8) }), 'floor',
     { sheen: 0.1, puddles: 0.5, scale: 0.42 });
   const wallMaps = tex.wall;
@@ -544,8 +546,8 @@ export function createHub({ scene, tex, models, obstacles, occ }) {
     normalScale: new THREE.Vector2(1.4, 1.4) }), 'stone', { sheen: 0.25, puddles: 0 }, occ);
   // the terrace is paved in old rounded cobbles (the scan), wet, with the same per-stone rain film as the street
   const flagMapsT = pbr('cobblestone_floor_08');
-  const terraceTop = wetten(new THREE.MeshPhysicalMaterial({ ...flagMapsT, color: 0x6a665f, envMapIntensity: 0.2,
-    normalScale: new THREE.Vector2(2.0, 2.0), clearcoat: 0.5, clearcoatRoughness: 0.18, clearcoatNormalMap: flagMapsT.normalMap,
+  const terraceTop = wetten(new THREE.MeshPhysicalMaterial({ ...flagMapsT, color: 0x57534d, envMapIntensity: 0.16,
+    normalScale: new THREE.Vector2(2.0, 2.0), clearcoat: 0.28, clearcoatRoughness: 0.26, clearcoatNormalMap: flagMapsT.normalMap,
     clearcoatNormalScale: new THREE.Vector2(1.6, 1.6) }), 'terrace', { sheen: 0.1, puddles: 0.35, scale: 0.5 });
   const topGeo = new THREE.CircleGeometry(T.r + 0.1, 64);
   { // UVs in metres (1.6 m tiles)
@@ -684,7 +686,7 @@ export function createHub({ scene, tex, models, obstacles, occ }) {
     obstacles.push({ x, z, r: 0.3 });
     let light = null;
     if (i < 2) {
-      light = new THREE.PointLight(0xffd59a, 1.6, 11, 2);
+      light = new THREE.PointLight(0xffd59a, 2.2, 13, 2);
       light.position.set(x, 3.05 + lamp.position.y, z);
       group.add(light);
     }
@@ -716,7 +718,7 @@ export function createHub({ scene, tex, models, obstacles, occ }) {
     braziers.push({ x, z, y: 1.2, seed: i });
     if (i % 2 === 0) {
       const [x2, z2] = abs(BRAZIERS[i + 1]);
-      const l = new THREE.PointLight(0xff9a4a, 2.0, 12, 2);
+      const l = new THREE.PointLight(0xff9a4a, 3.4, 15, 2);
       l.position.set((x + x2) / 2, 1.6, (z + z2) / 2);
       if (i === 0) {
         // the north portal's fire throws real shadows across the street, like the torches in PoE's towns; one light
@@ -759,7 +761,7 @@ export function createHub({ scene, tex, models, obstacles, occ }) {
     normalScale: new THREE.Vector2(1.6, 1.6) }), 'flags', { sheen: 0.25, puddles: 0.35, scale: 0.6 });
   const rocks = ['rock_moss_set_01', 'rock_moss_set_02', 'boulder_01'].filter(id => models[id]);
   // light from the windows and doors spilling out onto the wet street (12/09 review): soft warm pools, additive
-  const spillMat = new THREE.MeshBasicMaterial({ map: spillTex(), color: new THREE.Color(1.0, 0.62, 0.3), transparent: true, opacity: 0.55,
+  const spillMat = new THREE.MeshBasicMaterial({ map: spillTex(), color: new THREE.Color(1.0, 0.62, 0.3), transparent: true, opacity: 0.75,
     blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
   for (const b of BUILDINGS) {
     const [x, z] = abs(b.at);
@@ -1020,7 +1022,7 @@ export function createHub({ scene, tex, models, obstacles, occ }) {
           l.cap.position.y = 3.65 + Math.sin(t * 0.9 + l.seed) * 0.12;
           l.halo.scale.setScalar(1.6 + Math.sin(t * 2.1 + l.seed) * 0.12);
         }
-        if (l.light) l.light.intensity = (l.fire ? 2.0 : 1.6) * (0.86 + Math.sin(t * (l.fire ? 11 : 2.1) + l.seed) * 0.07 + (l.fire ? Math.random() * 0.1 : 0));
+        if (l.light) l.light.intensity = (l.fire ? 3.4 : 2.2) * (0.86 + Math.sin(t * (l.fire ? 11 : 2.1) + l.seed) * 0.07 + (l.fire ? Math.random() * 0.1 : 0));
       }
       // brazier flames: rise, shrink and fade, then start again at the coals
       for (const f of flames) {

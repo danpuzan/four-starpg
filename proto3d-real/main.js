@@ -3786,6 +3786,8 @@ function start() {
     const here = inHub(hp);
     if (hub.group.visible !== here) hub.group.visible = here;
     if (scene.fog && scene.fog.density !== undefined) scene.fog.density = here ? 0.014 : 0.034;
+    // the town is lit by its fires: dimmer moon, so warm pools and deep shadows carry the picture (like PoE's towns)
+    moon.intensity = here ? 0.7 : 1.25;
     hub.update(vdt, gameTime);
     homePortal.update(gameTime);
     riftPortal.update(gameTime);
