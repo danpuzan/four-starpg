@@ -170,7 +170,7 @@ export function createSmokeBoss({ scene, boss, camera }) {
       if (gltf.animations.length) {
         mixer = new THREE.AnimationMixer(root);
         gltf.animations.forEach((c) => { act[c.name] = mixer.clipAction(c); });
-        if (act.heavy) { act.heavy.setLoop(THREE.LoopOnce); act.heavy.clampWhenFinished = true; }
+        ['heavy', 'death'].forEach((n) => { if (act[n]) { act[n].setLoop(THREE.LoopOnce); act[n].clampWhenFinished = true; } });
         if (act.idle) act.idle.play();
       }
       loaded = true;
@@ -282,8 +282,25 @@ export function createSmokeBoss({ scene, boss, camera }) {
           if (act.heavy.isRunning()) act.heavy.fading = false;
           slam = act.heavy.getEffectiveWeight();
         }
-        mixer.update(dead ? 0 : dt);
+        // death: the captured fall plays over the boss's 3-second dying, then holds (the scripted kneel spun it around)
+        const dying = boss.state === 'dying' || dead;
+        if (dying && act.death && !act.death.isRunning() && act.death.getEffectiveWeight() === 0 && !act.death.done) {
+          if (act.heavy) act.heavy.stop();
+          act.death.reset();
+          act.death.timeScale = act.death.getClip().duration / 3;
+          act.death.fadeIn(0.2);
+          act.death.play();
+          act.death.done = true;
+        }
+        if (!dying && act.death && act.death.done) { act.death.stop(); act.death.done = false; }
+        mixer.update(dt);
         for (const n in bones) base[n] = bones[n].quaternion.clone();
+        if (dying && act.death) {
+          // sink into the smoke as it falls; no springs on top, the captured fall leads
+          const k = dead ? 1 : Math.min(1, (now - boss.stateAt) / 3);
+          model.position.y = -k * 1.1;
+          return;
+        }
       }
       // ---- body motion: everything below is a target, then a spring per joint ----
       const breath = Math.sin(t * 1.3);
