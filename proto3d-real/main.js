@@ -52,8 +52,10 @@ const HEIGHT = {
   mid: { color: [1.7, 1.1, 0.18], css: '#f1d98a', label: 'MID', key: 'B' },
   high: { color: [1.2, 0.5, 2.3], css: '#b48cff', label: 'HIGH', key: 'Z' },
 };
-const JUMP = { time: 0.6, height: 0.95 };   // airborne (clears a low blow) while more than 0.25 m up
-const DUCK_MIN = 0.4;                         // a tap of Z ducks at least this long; holding keeps you down
+// None of the three can be held (Dan 12/09): each is a timed move with a short recovery, and Z and B never overlap.
+const JUMP = { time: 0.6, height: 0.95, recover: 0.25 };   // airborne (clears a low blow) while more than 0.25 m up
+const DUCK = { time: 0.6, cooldown: 0.5 };                   // Z: one bob-and-weave under the blow, then a short cooldown
+const GUARD = { time: 0.35, cooldown: 0.6, taken: 0.6 };     // B: a single parry attempt; a mistimed one still takes 40% off
 const PARRY = { chance: 0.3, window: 0.18 };  // share of mid blows that offer a parry; how early B may be pressed
 // WoW-style aggro: enemies only notice you inside `aggro`, call packmates within `social`,
 // and give up (evade, heal to full) when dragged further than `leash` from home
@@ -210,6 +212,9 @@ function start() {
   // far plane just past where the fog swallows everything: nothing beyond it is drawn at all
   const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 90);
   const cam = { pitch: 50, dist: 13, zoom: 1, shake: 0, focus: new THREE.Vector3(), auto: false, combat: 0, boss: 0 };
+  // ONE game clock: advances only by the frame's dt, so hit-stop and slow motion pause and slow everything
+  // (enemy wind-ups, cooldowns, timers), not just the hero and the effects. Real time is only for the fps counter.
+  let gameTime = 0;
   // a cutscene borrows the camera for a few seconds: { focus(), yaw, pitch, dist, start, seconds }
   let cine = null;
 
@@ -1049,11 +1054,11 @@ function start() {
     flashLights.push({ light: l, busy: false, until: 0, from: 0, span: 1 });
   }
   function flashLight(x, y, z, color, intensity, seconds) {
-    const f = flashLights.find(s => !s.busy && s.until < clock.elapsedTime);
+    const f = flashLights.find(s => !s.busy && s.until < gameTime);
     if (!f) return;
     f.light.color.setHex(color);
     f.light.position.set(x, y, z);
-    Object.assign(f, { until: clock.elapsedTime + seconds, from: intensity, span: seconds });
+    Object.assign(f, { until: gameTime + seconds, from: intensity, span: seconds });
   }
 
   // ---------- skill visuals and attack warnings ----------
@@ -1764,19 +1769,22 @@ function start() {
   const boltGeo = new THREE.SphereGeometry(0.18, 10, 8);
 
   // ---------- jump / duck / block (the answers to attack heights) ----------
-  const stance = { jump: null, ducking: false, duckUntil: 0, blocking: false, blockAt: -9, crouch: 0, guard: 0, parryAt: -9, riposteUntil: 0 };
+  const stance = { jump: null, jumpReady: 0, duckAt: -9, duckReady: 0, blockAt: -9, guardReady: 0, crouch: 0, guard: 0, weave: 0,
+    parryAt: -9, riposteUntil: 0 };
   function jumpHeight(now) {
     if (stance.jump === null) return 0;
     const u = (now - stance.jump) / JUMP.time;
     if (u >= 1) {
       stance.jump = null;
+      stance.jumpReady = now + JUMP.recover;
       burst(hero.holder.position.x, 0.05, hero.holder.position.z, 6, DUST, { speed: 1.2, life: 0.4, size: 0.16, gravity: -0.5, up: 0.3 });
       return 0;
     }
     return 4 * JUMP.height * u * (1 - u);
   }
   const airborne = now => stance.jump !== null && jumpHeight(now) > 0.25;
-  const isDucking = now => stance.ducking || now < stance.duckUntil;
+  const isDucking = now => now - stance.duckAt < DUCK.time;
+  const isGuarding = now => now - stance.blockAt < GUARD.time;
   // a soft shadow under the hero while in the air, so a jump reads from the top-down camera
   const jumpShadow = new THREE.Mesh(new THREE.CircleGeometry(0.42, 24).rotateX(-Math.PI / 2),
     new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0, depthWrite: false }));
@@ -1789,8 +1797,11 @@ function start() {
     jumpShadow.position.z = hero.holder.position.z;
     jumpShadow.material.opacity = h > 0.01 ? 0.45 * (1 - h / (JUMP.height * 1.6)) : 0;
     jumpShadow.scale.setScalar(1 - h * 0.25);
-    stance.crouch += ((isDucking(now) ? 1 : 0) - stance.crouch) * Math.min(1, dt * 18);
-    stance.guard += ((stance.blocking ? 1 : 0) - stance.guard) * Math.min(1, dt * 18);
+    // the duck dips fast, holds under the blow and weaves to one side and back, then rises
+    const du = (now - stance.duckAt) / DUCK.time;
+    stance.crouch = du >= 0 && du < 1 ? Math.min(1, du / 0.15, (1 - du) / 0.25) : 0;
+    stance.weave = du >= 0 && du < 1 ? Math.sin(du * Math.PI * 2) * stance.crouch : 0;
+    stance.guard += ((isGuarding(now) ? 1 : 0) - stance.guard) * Math.min(1, dt * 22);
   }
   // the cue over an attacker: the blow's height and the key that answers it. A mid blow that can be parried also
   // shows the parry bar: the marker reaches the centre notch as the blow lands; the bright stretch before the notch
@@ -1841,7 +1852,7 @@ function start() {
   flashEl.style.cssText = 'position:absolute;inset:0;background:#fff8e0;opacity:0;pointer-events:none;z-index:15;transition:opacity 0.35s ease-out';
   document.body.appendChild(flashEl);
   function parried(src) {
-    const now = clock.elapsedTime;
+    const now = gameTime;
     const p = hero.holder.position;
     damageNumber(p.x, 2.4, p.z, 'PARRY', '#fff1c2', true);
     hitStopUntil = performance.now() + 110;
@@ -1914,7 +1925,6 @@ function start() {
   window.addEventListener('blur', () => {
     mouseHeld = false;
     aiming = null;
-    stance.ducking = stance.blocking = false;
     for (const k in keys) keys[k] = false;
   });
   const cooldowns = { q: 0, w: 0, e: 0, r: 0, t: 0, g: 0 };
@@ -1933,23 +1943,24 @@ function start() {
     }
     if (dialog) return;
     if (!hero.dead && !e.repeat) {
-      const now = clock.elapsedTime;
+      const now = gameTime;
       if (k === ' ') {
         e.preventDefault();
-        if (stance.jump === null) stance.jump = now;   // works while running too
+        if (stance.jump === null && now >= stance.jumpReady) stance.jump = now;   // works while running too
       }
-      if (k === 'z') {
-        stance.ducking = true;
-        stance.duckUntil = now + DUCK_MIN;
+      // Z and B never overlap: you can't guard mid-duck or duck mid-guard
+      if (k === 'z' && now >= stance.duckReady && !isGuarding(now)) {
+        stance.duckAt = now;
+        stance.duckReady = now + DUCK.time + DUCK.cooldown;
       }
-      if (k === 'b') {
-        stance.blocking = true;
+      if (k === 'b' && now >= stance.guardReady && !isDucking(now)) {
         stance.blockAt = now;
+        stance.guardReady = now + GUARD.cooldown;
       }
     }
     if ((SKILLS[k] || classSkill(k)) && !e.repeat) {
       if (skillAim(k)) aiming = k;
-      else buffered = { key: k, at: clock.elapsedTime };
+      else buffered = { key: k, at: gameTime };
     }
     if (k === 'i' && !e.repeat) toggleInventory();
     if (k === 'escape') toggleInventory(false);
@@ -1961,11 +1972,9 @@ function start() {
   window.addEventListener('keyup', (e) => {
     const k = e.key.toLowerCase();
     keys[k] = false;
-    if (k === 'z') stance.ducking = false;
-    if (k === 'b') stance.blocking = false;
     if (k === aiming) {
       aiming = null;
-      if (!dialog) buffered = { key: k, at: clock.elapsedTime };
+      if (!dialog) buffered = { key: k, at: gameTime };
     }
   });
   promptEl.addEventListener('pointerdown', (e) => {
@@ -2255,7 +2264,7 @@ function start() {
     label.style.color = R.color;
     label.style.borderColor = R.color;
     const d = { item, group, shard, beam, foot, size: FOOTPRINT[Loot.BASES[item.base].slot] || 0.4, label,
-      from: new THREE.Vector3(x, 0.3, z), to, born: clock.elapsedTime, landed: false };
+      from: new THREE.Vector3(x, 0.3, z), to, born: gameTime, landed: false };
     label.addEventListener('pointerdown', (ev) => {
       ev.stopPropagation();
       if (!dialog && !hero.dead) hero.target = to.clone();
@@ -2289,7 +2298,7 @@ function start() {
   }
   function landDrop(d) {
     d.landed = true;
-    d.landedAt = clock.elapsedTime;
+    d.landedAt = gameTime;
     const R = Loot.RARITIES[d.item.rarity];
     burst(d.to.x, 0.1, d.to.z, 6 + d.item.rarity * 3, DUST, { speed: 1.4, life: 0.5, size: 0.16, gravity: -0.5, up: 0.4 });
     if (R.beam) burst(d.to.x, 0.35, d.to.z, 8 + d.item.rarity * 4, R.beam, { speed: 2, life: 0.4, size: 0.1, gravity: 0, up: 1 });
@@ -2627,7 +2636,7 @@ function start() {
   }
   // every hero hit goes through here: skill base damage + flat gear damage, times level/gear %, maybe a crit
   function heroHit(e, base, mult = 1) {
-    if (stance.riposteUntil > clock.elapsedTime && alive(e)) {
+    if (stance.riposteUntil > gameTime && alive(e)) {
       // the first hit after a perfect parry
       stance.riposteUntil = 0;
       mult *= RIPOSTE.mult;
@@ -2674,7 +2683,7 @@ function start() {
     e.attack = null;
     if (e.type === 'boss') {
       e.state = 'dying';
-      e.stateAt = clock.elapsedTime;
+      e.stateAt = gameTime;
       return;
     }
     // rewards: xp, stardust, maybe an item (champions: two, Glimmering or better)
@@ -2691,7 +2700,7 @@ function start() {
     }
     if (stats.powers.has('gravewalker')) cooldowns.e = 0;
     e.state = 'dead';
-    e.deadUntil = clock.elapsedTime + (e.pack === 'boss' ? Infinity : ENEMY[e.type].respawn);
+    e.deadUntil = gameTime + (e.pack === 'boss' ? Infinity : ENEMY[e.type].respawn);
     e.root.visible = false;
     if (e.type === 'wisp') {
       burst(p.x, p.y, p.z, 45, WISP_COL, { speed: 5, life: 1.0, size: 0.24, gravity: 1.5, up: 1.5 });
@@ -2706,7 +2715,7 @@ function start() {
   }
   // opt.height: 'low' | 'mid' | 'high' (or none: get out of it); opt.parry: this blow offered a parry; opt.src: who swung
   function damageHero(amount, opt = {}) {
-    const now = clock.elapsedTime;
+    const now = gameTime;
     if (hero.dead || (hero.dodge && hero.dodge.until > now)) return false;
     if (opt.height === 'low' && airborne(now)) {
       avoidLabel('Jumped', 'low');
@@ -2721,8 +2730,8 @@ function start() {
         parried(opt.src);
         return false;
       }
-      if (stance.blocking) {
-        amount *= 0.3;   // a block takes the edge off; only a parry takes nothing
+      if (isGuarding(now)) {
+        amount *= GUARD.taken;   // a mistimed parry still takes the edge off; only a perfect one takes nothing
         avoidLabel('Blocked', 'mid');
         const p = hero.holder.position;
         burst(p.x + Math.sin(hero.holder.rotation.y) * 0.5, 1.2, p.z + Math.cos(hero.holder.rotation.y) * 0.5, 12, [2.4, 2.0, 1.1],
@@ -2733,7 +2742,7 @@ function start() {
     amount *= enemyDamage * (opt.src && opt.src.champion ? 1.3 : 1);
     amount = Math.max(1, Math.round(amount * (1 - stats.reduction)));   // armor
     hero.hp -= amount;
-    lastCombat = clock.elapsedTime;
+    lastCombat = gameTime;
     const p = hero.holder.position;
     damageNumber(p.x, 2.0, p.z, amount, '#e8735f');
     cam.shake = Math.max(cam.shake, 0.18);
@@ -2758,7 +2767,7 @@ function start() {
     const spell = classSkill(key);
     const skill = spell || (heroClass === 'vanguard' || key === 'e' ? SKILLS[key] : null);
     if (!skill) return false;
-    const now = clock.elapsedTime;
+    const now = gameTime;
     if (hero.dead || dialog || cooldowns[key] > now || hero.lockUntil > now) return false;
     const aim = cursorGround();
     if (!aim) return false;
@@ -2825,7 +2834,7 @@ function start() {
     const skill = SKILLS.q;
     const p = hero.holder.position;
     let hits = 0;
-    if (mult === 1 && stats.powers.has('twinMoon')) echoes.push({ at: clock.elapsedTime + 0.2, s });
+    if (mult === 1 && stats.powers.has('twinMoon')) echoes.push({ at: gameTime + 0.2, s });
     if (mult < 1) arcFx(p.x, p.z, Math.atan2(s.dirX, s.dirZ), [1.0, 1.5, 3.2], 0.8, skill.range);
     for (const e of enemies) {
       if (!alive(e)) continue;
@@ -3084,15 +3093,18 @@ function start() {
     // dodge: tuck low; death: fall; otherwise bank into turns
     const dodging = hero.dodge && hero.dodge.until > now;
     hero.body.rotation.x = lerp(hero.body.rotation.x, hero.dead ? -1.4 : (dodging ? 0.45 : 0.5 * stance.crouch), Math.min(1, dt * 10));
-    hero.body.rotation.z = hero.dead ? 0 : bank;
-    // duck (Z): drop low, knees bent, body pitched forward under the blow; a jump tucks the legs
+    hero.body.rotation.z = hero.dead ? 0 : bank + 0.4 * stance.weave;
+    // duck (Z): drop low, knees bent, body pitched forward under the blow and weaving to one side and back;
+    // a jump tucks the legs
     const air = hero.holder.position.y;
     hero.body.position.y -= 0.42 * stance.crouch;
+    hero.body.position.x += 0.25 * stance.weave;
     rig.legs.forEach((l) => {
       l.thigh.rotation.x -= 1.0 * stance.crouch + air * 0.9;
       l.knee.rotation.x += 1.6 * stance.crouch + air * 1.6;
     });
     anim.crouch = stance.crouch;
+    anim.weave = stance.weave;
     anim.guard = stance.guard;
     anim.air = air;
     updateCape(dt, dodging ? 3 : w * 1.6 + Math.abs(bank) * 2);
@@ -3370,12 +3382,12 @@ function start() {
     if (boss.state === 'idle') {
       // already awake once: straight back into the fight
       boss.state = 'fight';
-      boss.nextAttack = clock.elapsedTime + 0.8;
+      boss.nextAttack = gameTime + 0.8;
       bossBar.style.display = 'block';
       return;
     }
     boss.state = 'wake';
-    boss.stateAt = clock.elapsedTime;
+    boss.stateAt = gameTime;
     boss.roared = false;
     // cutscene: the camera drops behind the hero to a low angle looking up at the Warden
     const hp = hero.holder.position;
@@ -3391,7 +3403,7 @@ function start() {
     barsEl.classList.toggle('on', on);
   }
   function playCinematic(focus, yaw, pitch, dist, seconds) {
-    cine = { focus, yaw, pitch, dist, start: clock.elapsedTime, seconds };
+    cine = { focus, yaw, pitch, dist, start: gameTime, seconds };
     letterbox(true);
   }
   function resetBoss() {
@@ -3658,7 +3670,6 @@ function start() {
 
   // ---------- per-frame update ----------
   const clock = new THREE.Clock();
-  let gameTime = 0;
   let lastEmber = 0;
   let lastFirefly = 0;
   let lastGuide = 0;
@@ -3675,7 +3686,7 @@ function start() {
 
   function update(dt) {
     gameTime += dt;
-    const now = clock.elapsedTime;
+    const now = gameTime;
     const hp = hero.holder.position;
     let moving = false;
     updateAim(aiming && skillAim(aiming), now, aiming && cooldowns[aiming] <= now);
@@ -4066,7 +4077,7 @@ function start() {
     },
     stun: (e, seconds, shake = 0) => {
       if (e.type === 'boss') return;
-      e.stunUntil = clock.elapsedTime + seconds;
+      e.stunUntil = gameTime + seconds;
       e.stunShake = shake;
       if (e.attack && e.attack.tele) e.attack.tele.remove();
       e.attack = null;
@@ -4211,7 +4222,7 @@ function start() {
   window.addEventListener('resize', onResize);
 
   window.proto = { setSpellLook, inkWarden, smokeBoss, slimeMobs, setMobs, damageEnemy, hero, enemies, boss, quest, player, setClass, spells, stats: () => stats, gainXp, dropItem, toggleInventory, refreshStats, useSkill, pointer, camera, setPreset, setLook, setQuality, renderer, obstacles,
-    talk: talkToLumen, advance: () => dialog && advanceDialog(), cam, now: () => clock.elapsedTime, aim: (k) => { aiming = k; }, drops, stance,
+    talk: talkToLumen, advance: () => dialog && advanceDialog(), cam, now: () => gameTime, aim: (k) => { aiming = k; }, drops, stance,
     sizes: () => Object.fromEntries(MODEL_IDS.map(id => [id, modelSize(id).size.toArray().map(v => +v.toFixed(2))])),
     moveTo: (x, z) => { hero.target = new THREE.Vector3(x, 0, z); },
     teleport: (x, z) => { hero.holder.position.set(x, 0, z); cam.focus.set(x, 1, z); } };

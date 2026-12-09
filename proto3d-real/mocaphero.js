@@ -227,6 +227,7 @@ export function createMocapHero({ holder, runSpeed, mats, url = XBOT, dressable 
       const crouch = anim.crouch || 0;
       group.scale.y = 1 - 0.28 * crouch - Math.min(0.12, (anim.air || 0) * 0.12);
       if (bones.Spine) bones.Spine.rotation.x += 0.55 * crouch;
+      group.rotation.z += 0.4 * (anim.weave || 0);
       // cape: lifts and streams back with speed, always ripples a little
       if (cape && mode === 'dressed') {
         sway += (w * 1.6 + Math.abs(anim.bank.x) * 2 - sway) * Math.min(1, dt * 4);
