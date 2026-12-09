@@ -199,14 +199,18 @@ function start() {
   }
 
   // ---------- keeping the hero visible ----------
-  // Three layers, the way fixed-camera ARPGs do it:
-  // 1. level design: trees on the camera side of any open ground are grown short (see the forest below),
-  // 2. anything still between the camera and the hero is cut away in a soft oval around him,
-  // 3. if he is hidden anyway, his silhouette shows through (like Diablo / WoW).
+  // Four layers, the way fixed-camera ARPGs do it:
+  // 1. level design: trees on the camera side of any open ground, and along the map's south and side edges, are
+  //    grown short (see the forest below),
+  // 2. a wide cutaway (Diablo-style): anything taller than ~1.5 m standing between the camera and the hero (south of
+  //    him, within ~9 m to either side) is dithered away, leaving stumps and low parts (Dan 12/09: trees cluttered the
+  //    screen near the left, right and bottom edges),
+  // 3. anything still covering the hero is cut away in a soft oval around him,
+  // 4. if he is hidden anyway, his silhouette shows through (like Diablo / WoW).
   const OCC_RADIUS = 0.22;
   const occ = {
     occCenter: { value: new THREE.Vector2(0.5, 0.5) }, occDepth: { value: 0 }, occRadius: { value: OCC_RADIUS },
-    occAspect: { value: 1 }, occRes: { value: new THREE.Vector2(1, 1) },
+    occAspect: { value: 1 }, occRes: { value: new THREE.Vector2(1, 1) }, occHero: { value: new THREE.Vector3() },
   };
   const seeThroughDone = new WeakSet();
   function seeThrough(material) {
@@ -215,21 +219,37 @@ function start() {
     material.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, occ);
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying float vOccDepth;')
-        .replace('#include <project_vertex>', '#include <project_vertex>\nvOccDepth = -mvPosition.z;');
+        .replace('#include <common>', '#include <common>\nvarying float vOccDepth;\nvarying vec3 vOccWorld;')
+        .replace('#include <project_vertex>', `#include <project_vertex>
+          vOccDepth = -mvPosition.z;
+          vec4 occW = vec4(transformed, 1.0);
+          #ifdef USE_INSTANCING
+            occW = instanceMatrix * occW;
+          #endif
+          vOccWorld = (modelMatrix * occW).xyz;`);
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>
           varying float vOccDepth;
+          varying vec3 vOccWorld;
           uniform vec2 occCenter;
           uniform float occDepth;
           uniform float occRadius;
           uniform float occAspect;
-          uniform vec2 occRes;`)
+          uniform vec2 occRes;
+          uniform vec3 occHero;`)
         .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
-          if (occRadius > 0.0 && vOccDepth < occDepth) {
-            // an upright oval: things in front of the hero cover him from below and above on screen
-            vec2 q = (gl_FragCoord.xy / occRes - occCenter) * vec2(occAspect, 0.75);
-            float fade = smoothstep(occRadius, occRadius * 0.4, length(q)) * smoothstep(0.0, 1.0, occDepth - vOccDepth);
+          if (occRadius > 0.0) {
+            // the wide cutaway: tall things on the camera's side of the hero (the camera looks north, so south = +z)
+            float toward = vOccWorld.z - occHero.z;
+            float cut = smoothstep(0.6, 2.2, toward) * smoothstep(17.0, 12.0, toward)
+              * smoothstep(10.0, 6.5, abs(vOccWorld.x - occHero.x)) * smoothstep(1.1, 1.8, vOccWorld.y) * 0.93;
+            // the close oval: things in front of the hero cover him from below and above on screen
+            float oval = 0.0;
+            if (vOccDepth < occDepth) {
+              vec2 q = (gl_FragCoord.xy / occRes - occCenter) * vec2(occAspect, 0.75);
+              oval = smoothstep(occRadius, occRadius * 0.4, length(q)) * smoothstep(0.0, 1.0, occDepth - vOccDepth);
+            }
+            float fade = max(cut, oval);
             // 4x4 ordered dither: a fine, even screen instead of a coarse checkerboard
             vec2 p4 = mod(floor(gl_FragCoord.xy), 4.0);
             vec2 a2 = mod(p4, 2.0);
@@ -243,6 +263,7 @@ function start() {
   }
   const heroView = new THREE.Vector3();
   function updateOcclusion(width, height) {
+    occ.occHero.value.copy(hero.holder.position);
     heroView.set(hero.holder.position.x, 1.0, hero.holder.position.z).applyMatrix4(camera.matrixWorldInverse);
     occ.occDepth.value = -heroView.z - 0.6;
     heroView.set(hero.holder.position.x, 1.0, hero.holder.position.z).project(camera);
@@ -595,6 +616,10 @@ function start() {
   // the camera always looks north, so a tall tree just south of open ground would stand between it and the hero:
   // those spots grow young, short firs instead (PoE builds its levels the same way)
   const facesOpenGround = (x, z) => [2.5, 5, 7.5].some(k => openAt(x, z - k) && inPlayArea(x, z - k));
+  // the map's south edge (anything with walkable ground up to 12 m north of it) and the first few metres beyond the
+  // side edges: short trees, so the border frames the play area instead of walling the camera off (Dan 12/09)
+  const southOfPlay = (x, z) => [3, 6, 9, 12].some(k => inPlayArea(x, z - k));
+  const besidePlay = (x, z) => [-9, -5, 5, 9].some(k => inPlayArea(x + k, z)) && !inPlayArea(x, z);
   for (let gx = -46; gx <= 46; gx += 2.6) {
     for (let gz = -80; gz <= 62; gz += 2.6) {
       const x = gx + (Math.random() - 0.5) * 2.2;
@@ -605,6 +630,11 @@ function start() {
       if (inside && obstacles.some(o => Math.hypot(o.x - x, o.z - z) < o.r + 1)) continue;
       let s = inside ? 0.9 + Math.random() * 0.7 : 1.1 + Math.random() * 1.3;
       if (facesOpenGround(x, z)) s = 0.3 + Math.random() * 0.12;
+      else if (!inside && southOfPlay(x, z)) s = 0.32 + Math.random() * 0.15;
+      else if (besidePlay(x, z)) {
+        if (Math.random() < 0.35) continue;   // thinner, too
+        s = 0.38 + Math.random() * 0.22;
+      }
       (Math.hypot(x, z - (-7)) < 60 ? nearFirs : farFirs).push({ x, z, s });
       if (inside) obstacles.push({ x, z, r: 0.55 });
     }
