@@ -15,7 +15,7 @@ read this, then `GAME-PLAN.md` (what we're building), `DESIGN.md` (decision log,
 ## Repo and hosting
 - github.com/danpuzan/four-starpg (public), live at https://danpuzan.github.io/four-starpg/proto3d-real/
 - Commits use the GitHub noreply email (repo-local git config): `296296377+danpuzan@users.noreply.github.com`.
-- The main game is `proto3d-real/` (Three.js r149 ES modules from `/lib3d`, no build step). The older 2D Phaser game is at the root.
+- The main game is `proto3d-real/` (Three.js r149 ES modules from `/lib3d`, no build step). The old 2D Phaser game and first 3D test were removed 12/09 (in git history); the site root redirects here.
 - `proto3d-real/art/warden-sketch.jpg` (Dan's drawing) is deliberately NOT committed until Dan OKs publishing it.
 
 ## Main files (proto3d-real/)
