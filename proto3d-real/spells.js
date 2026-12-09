@@ -558,7 +558,11 @@ export function createSpells(ctx) {
   }
   // flat marks on the ground: shockwave rings, scorch, glow, engraved circles
   let lift = 0;
+  // the player's ground marks stay soft and a little dimmer than they were, so enemy warnings (outlined, pulsing,
+  // drawn on top in main.js) always read first in a busy fight
+  const GROUND_GLOW = 0.65;
   function decal(tex, p, size, color, dur, { spin = 0, grow = 0, blending = THREE.AdditiveBlending, curve = null } = {}) {
+    if (blending === THREE.AdditiveBlending) color = color.map(c => c * GROUND_GLOW);
     const m = new THREE.Mesh(PLANE, new THREE.MeshBasicMaterial({ map: tex, color: new THREE.Color(...color), transparent: true, blending,
       depthWrite: false, toneMapped: false, fog: blending !== THREE.AdditiveBlending }));
     m.rotation.x = -Math.PI / 2;
@@ -1204,7 +1208,8 @@ export function createSpells(ctx) {
   function solarLance(aim) {
     const at = clampAim(aim, CLASSES.elementalist.skills.g.aim.range);
     castFlash(ctx.castPoint(), [C.light, C.fireHot]);
-    decal(runeTex, at, 3.4, [1.6, 1.1, 0.45], 1.6, { spin: 0.7, curve: k => Math.min(1, k * 6) * (1 - k) });
+    // pale sunlight, not gold: gold on the ground is the enemy MID warning
+    decal(runeTex, at, 3.4, [1.5, 1.4, 1.15], 1.6, { spin: 0.7, curve: k => Math.min(1, k * 6) * (1 - k) });
     addFx((dt, age) => {
       if (age > 0.6) return false;
       many(dt * 50, () => {
@@ -1461,7 +1466,7 @@ export function createSpells(ctx) {
     g.add(core);
     g.scale.setScalar(0.001);
     scene.add(g);
-    decal(runeTex, at, 3.0, [1.3, 0.85, 0.3], 2.2, { spin: -0.5, curve: k => Math.min(1, k * 5) * (1 - k * k) });
+    decal(runeTex, at, 3.0, [1.25, 1.1, 0.8], 2.2, { spin: -0.5, curve: k => Math.min(1, k * 5) * (1 - k * k) });   // pale brass, off the MID gold
     const lt = holdLight([1, 0.8, 0.45], 1.5, 8);
     if (lt) lt.position.copy(g.position);
     const LOCK = 1.6;

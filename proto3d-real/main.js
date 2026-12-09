@@ -19,6 +19,11 @@ import { createSmokeBoss } from './smokeboss.js';
 import { createSlimeMobs } from './slimemob.js';
 import { inkMaterial, outlineMaterial, inkify } from './inkstyle.js';
 import { createMocapHero, SOLDIER } from './mocaphero.js';
+// game content and tuning live in data/ (12/09: content is data, code is systems)
+import { HERO, SKILLS, HEIGHT, JUMP, DUCK, GUARD, PARRY } from './data/combat.js';
+import { ENEMY, ATTACKS, BOSS } from './data/enemies.js';
+import { START, CAMP, LUMEN_POS, RUINS, WEST, EAST, GATE, ARENA, STAR_POS, BOUNDS, SOUTH_PATH, NORTH_PATH, FRAGMENTS,
+  PACKS, BOSS_ADDS, REWARD } from './data/world.js';
 
 const params = new URLSearchParams(location.search);
 const TEST_MODE = params.has('test');   // headless tests: drive frames with timers instead of the screen refresh
@@ -33,63 +38,6 @@ const QUALITY = {
   medium: { ratio: 1, shadows: true, shadowSize: 1024, post: true, dof: false, particles: 0.7 },
   high: { ratio: Math.min(window.devicePixelRatio, 1.5), shadows: true, shadowSize: 2048, post: true, dof: true, particles: 1 },
 };
-const HERO = { speed: 5.2, maxHp: 100, regenCombat: 1, regenRest: 12, restDelay: 3 };
-// Pacing sits between WoW and PoE: every swing is a committed, readable move (windup, strike, follow-through),
-// but each one hits hard and wide, so a pack of normal enemies falls in a few seconds.
-// Slash: `windup` seconds of raising the sword, the hit lands at the end, `lock` = total time you are rooted.
-const SKILLS = {
-  q: { cooldown: 0.75, lock: 0.5, windup: 0.17, damage: 24, range: 2.9, aim: { shape: 'cone', range: 2.9, half: 1.65 } },
-  w: { cooldown: 1.2, lock: 0.3, damage: 26, speed: 17, range: 16, aim: { shape: 'line', range: 16, width: 0.8 } },
-  e: { cooldown: 2.5, lock: 0.24, distance: 5.5 },
-  r: { cooldown: 6, lock: 0.4, damage: 22, radius: 5, aim: { shape: 'self', radius: 5 } },
-};
-// Attack heights (Dan's idea, 12/07; built 12/09). Every enemy blow has a height, shown by the color of its ground
-// telegraph and a cue over the attacker: low (sweeps) -> jump (Space), mid (swipes, thrusts, missiles) -> block (B),
-// high (overheads) -> duck (Z). Some mid blows can be parried: a bar pops up over the attacker and its marker
-// reaches the centre as the blow lands; press B right then (Dan: rare, not on every attack).
-const HEIGHT = {
-  low: { color: [1.7, 0.4, 0.12], css: '#ff7a4a', label: 'LOW', key: 'Space' },
-  mid: { color: [1.7, 1.1, 0.18], css: '#f1d98a', label: 'MID', key: 'B' },
-  high: { color: [1.2, 0.5, 2.3], css: '#b48cff', label: 'HIGH', key: 'Z' },
-};
-// None of the three can be held (Dan 12/09): each is a timed move with a short recovery, and Z and B never overlap.
-const JUMP = { time: 0.6, height: 0.95, recover: 0.25 };   // airborne (clears a low blow) while more than 0.25 m up
-const DUCK = { time: 0.6, cooldown: 0.5 };                   // Z: one bob-and-weave under the blow, then a short cooldown
-const GUARD = { time: 0.35, cooldown: 0.6, taken: 0.6 };     // B: a single parry attempt; a mistimed one still takes 40% off
-const PARRY = { chance: 0.3, window: 0.18 };  // share of mid blows that offer a parry; how early B may be pressed
-// WoW-style aggro: enemies only notice you inside `aggro`, call packmates within `social`,
-// and give up (evade, heal to full) when dragged further than `leash` from home
-const ENEMY = {
-  wisp: { hp: 30, aggro: 7, social: 6, leash: 16, orbitRange: 5.5, shotEvery: 2.2, orbSpeed: 6.5, orbDamage: 10, respawn: 45, hitR: 0.5, hitY: 1.4 },
-  hollow: { hp: 46, aggro: 6, social: 6, leash: 16, speed: 3.4, reach: 1.9, windup: 0.55, damage: 12, attackEvery: 1.5, respawn: 45, hitR: 0.6, hitY: 1.0 },
-};
-const BOSS = { hp: 900, wake: 13.5, speed: 2.6, cleave: 28, slam: 32, orbDamage: 10 };
-// rewards. dropChance = odds a normal kill drops an item; champions ("Starstruck", glowing gold) always drop two,
-// Glimmering or better. Pack level = item level of what drops there, so the far side of the map drops better gear.
-const REWARD = {
-  xp: { wisp: 15, hollow: 20, boss: 350, fragment: 30, gate: 50 },
-  dropChance: { wisp: 0.3, hollow: 0.35 },
-  dust: { wisp: [1, 3], hollow: [2, 4] },
-  champion: { chance: 0.12, hp: 2.5, xp: 3 },
-  packLevel: { west: 1, lurker: 2, ruins: 2, east: 3, ravine: 4, boss: 5 },
-  bossLevel: 6,
-  bag: 24,
-};
-
-// ---------- the map ----------
-const START = { x: 0, z: 35 };
-const CAMP = { x: 0.6, z: 30.5 };
-const LUMEN_POS = { x: -1.6, z: 30.2 };
-const RUINS = { x: 0, z: -1 };
-const WEST = { x: -13, z: 21 };
-const EAST = { x: 13.5, z: 11 };
-const GATE = { x: 0, z: -10 };
-const ARENA = { x: 0, z: -41, r: 12.5 };
-const STAR_POS = { x: 0, z: -48.5 };
-const BOUNDS = { minX: -19, maxX: 19, minZ: -54, maxZ: 40 };
-const SOUTH_PATH = [[0, 39], [0.6, 30], [-1.2, 22], [0.5, 14], [0, 7.5]];
-const NORTH_PATH = [[0, -10.5], [0.8, -18], [-0.6, -25], [0, -31]];
-const FRAGMENTS = [[-13.5, 22.3], [5.8, -7.6], [14, 12.6]];
 
 // ---------- loading ----------
 const manager = new THREE.LoadingManager();
@@ -1103,32 +1051,52 @@ function start() {
   }
   // a shape on the ground that fills up until the blow lands: the player's cue to move or dash.
   // Red when it has no height (get out of it); otherwise the height's color (orange low, gold mid, violet high).
+  // Enemy warnings must never be hidden or faked by the player's own spells (12/09 review), so only warnings have:
+  // a crisp dark outline, a bright rim that pulses faster as the blow nears, and they draw on top of everything
+  // on the ground. The player's spell marks stay soft, outline-free glows (spells.js).
+  const TELE_ORDER = 20;
   function telegraph(kind, x, z, angle, radius, halfAngle = 0, height = null) {
-    const geo = kind === 'circle' ? new THREE.CircleGeometry(radius, 48) : new THREE.RingGeometry(0.01, radius, 32, 1, -halfAngle, halfAngle * 2);
+    const sector = (r0, r1, half) => new THREE.RingGeometry(r0, r1, 32, 1, -half, half * 2);
+    const geo = kind === 'circle' ? new THREE.CircleGeometry(radius, 48) : sector(0.01, radius, halfAngle);
+    const outlineGeo = kind === 'circle' ? new THREE.RingGeometry(radius, radius + 0.12, 48) : sector(0.01, radius + 0.12, halfAngle + 0.05);
+    const rimGeo = kind === 'circle' ? new THREE.RingGeometry(radius - 0.08, radius, 48) : sector(radius - 0.08, radius, halfAngle);
     const col = height ? HEIGHT[height].color : [1.9, 0.3, 0.14];
-    const edge = new THREE.Mesh(geo, glowMat(col.map(c => c * 0.68)));
+    // drawn after every spell mark and particle (render order) and lifted just above the spell marks, but still
+    // depth-tested so bodies standing in a warning hide it as usual
+    const onTop = (m, order) => {
+      m.renderOrder = order;
+      return m;
+    };
+    const outline = onTop(new THREE.Mesh(outlineGeo, new THREE.MeshBasicMaterial({ color: 0x050306, transparent: true, opacity: 0.55,
+      depthWrite: false, side: THREE.DoubleSide })), TELE_ORDER);
+    const edge = onTop(new THREE.Mesh(geo, glowMat(col.map(c => c * 0.68))), TELE_ORDER + 1);
     edge.material.opacity = 0.3;
-    const fill = new THREE.Mesh(geo, glowMat(col));
+    const fill = onTop(new THREE.Mesh(geo, glowMat(col)), TELE_ORDER + 2);
     fill.material.opacity = 0.5;
     fill.scale.setScalar(0.01);
-    fill.position.y = 0.005;
+    const rim = onTop(new THREE.Mesh(rimGeo, glowMat(col.map(c => c * 1.3))), TELE_ORDER + 3);
     const group = new THREE.Group();
-    for (const m of [edge, fill]) {
+    const parts = [outline, edge, fill, rim];
+    for (const m of parts) {
       m.rotation.x = -Math.PI / 2;
       m.rotation.z = angle - Math.PI / 2;
       group.add(m);
     }
-    group.position.set(x, 0.06, z);
+    group.position.set(x, 0.1, z);
     scene.add(group);
     return {
       group,
-      set(progress) { fill.scale.setScalar(Math.max(0.01, progress)); },
-      aim(a) { edge.rotation.z = fill.rotation.z = a - Math.PI / 2; },
+      set(progress) {
+        fill.scale.setScalar(Math.max(0.01, progress));
+        rim.material.opacity = 0.55 + 0.45 * Math.sin(gameTime * (8 + progress * 22));
+      },
+      aim(a) { for (const m of parts) m.rotation.z = a - Math.PI / 2; },
       remove() {
         scene.remove(group);
-        geo.dispose();
-        edge.material.dispose();
-        fill.material.dispose();
+        for (const m of parts) {
+          m.geometry.dispose();
+          m.material.dispose();
+        }
       },
     };
   }
@@ -1441,15 +1409,9 @@ function start() {
     e.maxHp = Math.round(ENEMY[e.type].hp * (on ? REWARD.champion.hp : 1));
     e.hp = e.maxHp;
   }
-  // packs: the west clearing, the lone lurker by the road, the ruins, the east stones, the ravine
-  [[-11, 19.5], [-15, 20.5], [-13, 24.5]].forEach(([x, z]) => addEnemy('hollow', x, z, 'west'));
-  addEnemy('hollow', 7.5, 25, 'lurker');
-  [[6.5, -4.5], [-5.5, -6.5], [2.5, -8.4]].forEach(([x, z]) => addEnemy('wisp', x, z, 'ruins'));
-  addEnemy('hollow', -6.5, 2.5, 'ruins');
-  [[12, 13.8], [15.5, 9.8]].forEach(([x, z]) => addEnemy('hollow', x, z, 'east'));
-  addEnemy('wisp', 13.5, 15.5, 'east');
-  [[2.5, -19], [-2.2, -21.5]].forEach(([x, z]) => addEnemy('hollow', x, z, 'ravine'));
-  const bossAdds = [[-7, -40], [7, -40]].map(([x, z]) => addEnemy('wisp', x, z, 'boss', true));
+  // the packs come from data/world.js
+  for (const p of PACKS) p.at.forEach(([x, z]) => addEnemy(p.type, x, z, p.pack));
+  const bossAdds = BOSS_ADDS.at.map(([x, z]) => addEnemy(BOSS_ADDS.type, x, z, 'boss', true));
   // Dan's slime homunculus in place of the hollows (Mobs: Slime, or ?mobs=slime): Mixamo-rigged AI model + slime layer
   const slimeMobs = createSlimeMobs({ scene });
   function setMobs(mode) {
@@ -3175,22 +3137,22 @@ function start() {
         // winding up: turns slowly, so dashing around it works
         turnTowards(e.root, facing, dt, 3);
         const t = (now - e.attack.start) / (e.attack.windup || T.windup);
-        e.attack.tele.group.position.set(g.x, 0.06, g.z);
+        e.attack.tele.group.position.set(g.x, 0.1, g.z);
         e.attack.tele.aim(e.root.rotation.y);
         e.attack.tele.set(t);
         // the arm shows the height: raised overhead (high), drawn back at the shoulder (mid), swung low (low)
         const armTo = { high: -2.6, mid: -1.5, low: 0.9 }[e.attack.height] ?? -2.6;
         e.arms[1].rotation.x = THREE.MathUtils.lerp(-0.15, armTo, Math.min(1, t * 1.3));
         if (t >= 1) {
-          const { heavy, height, parry } = e.attack;
-          const reach = T.reach + (heavy ? 1.0 : 0);
+          const { move, heavy, height, parry } = e.attack;
+          const reach = T.reach + (move.reach || 0) - 0.4;   // the blow reaches a little past the warning's edge (+0.5)
           e.attack.tele.remove();
           e.attack = null;
-          e.nextAttack = now + T.attackEvery * (heavy ? 1.6 : 1);
+          e.nextAttack = now + T.attackEvery * (move.recover || 1);
           e.arms[1].rotation.x = height === 'low' ? -0.6 : 0.6;
           arcFx(g.x, g.z, e.root.rotation.y, HEIGHT[height].color, 0.4, reach + 0.4, { low: 0.3, mid: 0.9, high: 1.5 }[height]);
-          if (d < reach + 0.5 && angleDiff(facing, e.root.rotation.y) < (heavy ? 0.75 : 0.95)) {
-            damageHero(T.damage * (heavy ? 2 : 1), { height, parry, src: e });
+          if (d < reach + 0.5 && angleDiff(facing, e.root.rotation.y) < move.arc + 0.05) {
+            damageHero(T.damage * (move.damage || 1), { height, parry, src: e });
           }
           if (heavy) cam.shake = Math.max(cam.shake, 0.25);
         }
@@ -3203,15 +3165,13 @@ function start() {
           walking = true;
         }
         if (d < T.reach && now >= e.nextAttack && !hero.dead) {
-          // a pattern to learn: mid, low sweep, high overhead, mid. The slime's high is its heavy slam.
-          const n = (e.swings = (e.swings || 0) + 1) % 4;
-          const height = n === 2 ? 'low' : n === 3 ? 'high' : 'mid';
-          const heavy = slimeMobs.on && height === 'high';
-          const parry = height === 'mid' && Math.random() < PARRY.chance;
-          e.attack = heavy
-            ? { start: now, heavy, height, windup: 1.15, tele: telegraph('sector', g.x, g.z, e.root.rotation.y, T.reach + 1.4, 0.75, height) }
-            : { start: now, height, parry, windup: height === 'mid' ? undefined : 0.7,
-              tele: telegraph('sector', g.x, g.z, e.root.rotation.y, T.reach + 0.4, 0.9, height) };
+          // the next move in its pattern (data/enemies.js ATTACKS); with slime mobs on, the high is the slime's heavy slam
+          const pattern = ATTACKS[e.type];
+          const base = pattern[(e.swings = (e.swings ?? -1) + 1) % pattern.length];
+          const move = slimeMobs.on && base.slimeHeavy ? { ...base, ...base.slimeHeavy, heavy: true } : base;
+          e.attack = { start: now, move, heavy: !!move.heavy, height: move.height, windup: move.windup,
+            parry: !!move.parry && Math.random() < PARRY.chance,
+            tele: telegraph('sector', g.x, g.z, e.root.rotation.y, T.reach + (move.reach || 0), move.arc, move.height) };
           showCue(e, e.attack);
         }
       }
@@ -3531,7 +3491,7 @@ function start() {
         const t = (now - a.start) / a.windup;
         if (a.kind === 'cleave') {
           if (t < 0.6) turnTowards(boss.root, Math.atan2(dx, dz), dt, 2.2);   // tracks you, then commits
-          a.tele.group.position.set(g.x, 0.06, g.z);
+          a.tele.group.position.set(g.x, 0.1, g.z);
           a.tele.aim(boss.root.rotation.y);
           a.tele.set(t);
           // the right fist climbs high over its head, the body twists back, then it hammers down
