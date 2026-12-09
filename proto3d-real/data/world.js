@@ -15,6 +15,14 @@ export const SOUTH_PATH = [[0, 39], [0.6, 30], [-1.2, 22], [0.5, 14], [0, 7.5]];
 export const NORTH_PATH = [[0, -10.5], [0.8, -18], [-0.6, -25], [0, -31]];
 export const FRAGMENTS = [[-13.5, 22.3], [5.8, -7.6], [14, 12.6]];
 
+// Elevation (Dan 12/09: "elevation and irregular layouts, maybe one of the stars being up a hill in a raised clearing").
+// Hills: a flat-topped rise (plateau of radius r * flat, sloping out to r) of height h. The east star fragment sits up
+// on the first one, with an old shrine. Beyond the playable edges the forest floor rolls up into hills too.
+export const HILLS = [
+  { x: 14.2, z: 12.4, r: 8.5, h: 2.4, flat: 0.55 },
+];
+export const EDGE_ROLL = { amp: 2.6, scale: 0.09, rise: 7 };   // how high and how wide the hills beyond the edges are
+
 // packs: the west clearing, the lone lurker by the road, the ruins, the east stones, the ravine.
 // dormant = hidden until the boss calls them in phase 2.
 export const PACKS = [

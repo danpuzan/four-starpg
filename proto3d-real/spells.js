@@ -567,7 +567,7 @@ export function createSpells(ctx) {
       depthWrite: false, toneMapped: false, fog: blending !== THREE.AdditiveBlending }));
     m.rotation.x = -Math.PI / 2;
     lift = (lift + 1) % 20;
-    m.position.set(p.x, 0.035 + lift * 0.002, p.z);
+    m.position.set(p.x, 0.035 + lift * 0.002 + (ctx.groundAt ? ctx.groundAt(p) : 0), p.z);
     m.scale.setScalar(size);
     m.renderOrder = 3;
     scene.add(m);
@@ -625,7 +625,10 @@ export function createSpells(ctx) {
       const h = sweep(from, v, d, nd, radius);
       d = h ? h.d : nd;
       prev.copy(pos);
-      pos.set(from.x + v.x * d, lerp(from.y, 1.05, Math.min(1, d / 3)) + Math.sin((d / range) * Math.PI) * arc, from.z + v.z * d);
+      const gx = from.x + v.x * d;
+      const gz = from.z + v.z * d;
+      const ground = ctx.groundAt ? ctx.groundAt({ x: gx, z: gz }) : 0;   // chest height over hills too
+      pos.set(gx, lerp(from.y, 1.05 + ground, Math.min(1, d / 3)) + Math.sin((d / range) * Math.PI) * arc, gz);
       step.subVectors(pos, prev);
       if (step.lengthSq() > 1e-8) step.normalize();
       onStep(pos, step, dt, d / range);

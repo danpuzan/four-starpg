@@ -30,7 +30,7 @@ import { SHOP, STASH_SIZE } from './data/hub.js';
 import { HERO, SKILLS, HEIGHT, PARRY } from './data/combat.js';
 import { ENEMY, ATTACKS, BOSS, BOSS_ATTACKS } from './data/enemies.js';
 import { START, CAMP, LUMEN_POS, RUINS, WEST, EAST, GATE, ARENA, STAR_POS, BOUNDS, SOUTH_PATH, NORTH_PATH, FRAGMENTS,
-  PACKS, BOSS_ADDS, REWARD } from './data/world.js';
+  PACKS, BOSS_ADDS, REWARD, HILLS, EDGE_ROLL } from './data/world.js';
 
 const params = new URLSearchParams(location.search);
 const TEST_MODE = params.has('test');   // headless tests: drive frames with timers instead of the screen refresh
@@ -139,6 +139,25 @@ function openAt(x, z) {
 }
 const inPlayArea = (x, z) => x > BOUNDS.minX - 1 && x < BOUNDS.maxX + 1 && z > BOUNDS.minZ && z < BOUNDS.maxZ + 1 &&
   (z > -11.5 || Math.abs(x) < 8 || near(x, z, ARENA, ARENA.r + 1));
+
+// the first map's ground height (data/world.js HILLS + EDGE_ROLL). Everything that stands on the ground asks this:
+// the terrain mesh, trees, rocks, enemies, items, the hero, clicks and spells.
+const smooth01 = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+function rollNoise(x, z) {
+  return Math.sin(x * EDGE_ROLL.scale * 1.0 + 1.3) * Math.cos(z * EDGE_ROLL.scale * 0.8 - 0.7) * 0.6
+    + Math.sin((x + z) * EDGE_ROLL.scale * 1.9 + 2.1) * 0.4;
+}
+function terrainAt(x, z) {
+  let h = 0;
+  for (const hl of HILLS) {
+    const d = Math.hypot(x - hl.x, z - hl.z);
+    h = Math.max(h, hl.h * (1 - smooth01(hl.r * hl.flat, hl.r, d)));
+  }
+  // outside the walkable bounds the forest floor rolls up into hills (never inside, so paths and plazas stay flat)
+  const out = Math.max(BOUNDS.minX - x, x - BOUNDS.maxX, BOUNDS.minZ - z, z - BOUNDS.maxZ, 0);
+  if (out > 0) h += smooth01(0, EDGE_ROLL.rise, out) * EDGE_ROLL.amp * (0.65 + 0.35 * rollNoise(x, z));
+  return h;
+}
 
 function start() {
   document.getElementById('loading').remove();
@@ -305,7 +324,7 @@ function start() {
     const cx = (box.min.x + box.max.x) / 2;
     const cz = (box.min.z + box.max.z) / 2;
     const off = new THREE.Vector3(-cx * scale, 0, -cz * scale).applyAxisAngle(new THREE.Vector3(0, 1, 0), object.rotation.y);
-    object.position.set(x + off.x, (opts.y || 0) - box.min.y * scale, z + off.z);
+    object.position.set(x + off.x, (opts.y || 0) + terrainAt(x, z) - box.min.y * scale, z + off.z);
     scene.add(object);
     if (opts.collide !== false) {
       const r = opts.radius ?? Math.max(size.x, size.z) * scale * 0.4;
@@ -330,8 +349,15 @@ function start() {
     }
     return out;
   }
+  // the ground follows terrainAt(): a finely divided sheet lifted into the hills (local +z becomes world up)
+  const groundGeo = new THREE.PlaneGeometry(100, 130, 160, 208);
+  {
+    const pos = groundGeo.attributes.position;
+    for (let i = 0; i < pos.count; i++) pos.setZ(i, terrainAt(pos.getX(i), -pos.getY(i) - 7));
+    groundGeo.computeVertexNormals();
+  }
   const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(100, 130),
+    groundGeo,
     new THREE.MeshStandardMaterial({ ...tiled(TEX.floor, 23, 30), color: 0x77776f, envMapIntensity: ENV_INTENSITY }),
   );
   ground.rotation.x = -Math.PI / 2;
@@ -353,9 +379,10 @@ function start() {
   function plazaAt(x, z, r) {
     const mesh = new THREE.Mesh(
       new THREE.CircleGeometry(r, 64),
-      new THREE.MeshStandardMaterial({
+      // rained on, like the hub's stone: a clear water film over each cobble
+      new THREE.MeshPhysicalMaterial({
         ...tiled(TEX.cobble, r, r), color: 0xb8b4aa, envMapIntensity: ENV_INTENSITY, transparent: true, alphaMap: softDisc,
-        polygonOffset: true, polygonOffsetFactor: -2, depthWrite: false,
+        polygonOffset: true, polygonOffsetFactor: -2, depthWrite: false, clearcoat: 0.4, clearcoatRoughness: 0.2,
       }),
     );
     mesh.rotation.x = -Math.PI / 2;
@@ -393,9 +420,10 @@ function start() {
     g.fillStyle = grad;
     g.fillRect(0, 0, 64, 4);
   }
-  const roadMat = new THREE.MeshStandardMaterial({
+  const roadMat = new THREE.MeshPhysicalMaterial({
     ...tiled(TEX.cobble, 1, 1), color: 0x9a968c, envMapIntensity: ENV_INTENSITY, transparent: true,
     alphaMap: new THREE.CanvasTexture(edgeCanvas), polygonOffset: true, polygonOffsetFactor: -2, depthWrite: false,
+    clearcoat: 0.4, clearcoatRoughness: 0.2,
   });
   function road(points, width) {
     const curve = new THREE.CatmullRomCurve3(points.map(([x, z]) => new THREE.Vector3(x, 0, z)));
@@ -526,6 +554,11 @@ function start() {
   const FIRE_POS = new THREE.Vector3(CAMP.x + 1, 0, CAMP.z);
   place('stone_fire_pit', FIRE_POS.x, FIRE_POS.z, { height: 0.45, radius: 0.9 });
   const fireLight = warmLight(FIRE_POS.x, 1.2, FIRE_POS.z, 5.5, 16, 0xff7a2a);
+  // the campfire throws real shadows (Lumen, the hero, the stones) - one shadow-casting fire per map is affordable
+  fireLight.castShadow = true;
+  fireLight.shadow.mapSize.set(512, 512);
+  fireLight.shadow.bias = -0.002;
+  fireLight.shadow.radius = 2;
   fireLight.castShadow = false;
   place('tree_stump_01', FIRE_POS.x + 2, FIRE_POS.z + 1.4, { height: 0.5, rot: 1 });
   place('dead_tree_trunk_02', FIRE_POS.x + 0.4, FIRE_POS.z - 2.6, { scale: 0.7, rot: 0.1 });
@@ -643,7 +676,7 @@ function start() {
     const mesh = new THREE.InstancedMesh(firGeo, firMat, list.length);
     const m4 = new THREE.Matrix4();
     list.forEach(({ x, z, s }, i) => {
-      m4.compose(new THREE.Vector3(x, 0, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.random() * 6, 0)),
+      m4.compose(new THREE.Vector3(x, terrainAt(x, z) - 0.05, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.random() * 6, 0)),
         new THREE.Vector3(s, s * (0.9 + Math.random() * 0.5), s));
       mesh.setMatrixAt(i, m4);
     });
@@ -681,7 +714,7 @@ function start() {
       const mesh = new THREE.InstancedMesh(v.geo, v.material, v.spots.length);
       v.spots.forEach(({ x, z, h }, i) => {
         const s = h / v.height;
-        m4.compose(new THREE.Vector3(x, 0, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.random() * 6, 0)), new THREE.Vector3(s, s, s));
+        m4.compose(new THREE.Vector3(x, terrainAt(x, z) - 0.05, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.random() * 6, 0)), new THREE.Vector3(s, s, s));
         mesh.setMatrixAt(i, m4);
       });
       mesh.castShadow = true;
@@ -1211,10 +1244,68 @@ function start() {
     const shard = new THREE.Mesh(new THREE.OctahedronGeometry(0.2), fragmentMat);
     shard.scale.y = 1.6;
     group.add(shard, halo([0.6, 1.0, 1.6], 1.8));
-    group.position.set(x, 1.0, z);
+    group.position.set(x, 1.0 + terrainAt(x, z), z);
     scene.add(group);
     return { group, shard, taken: false, seed: i * 2.1 };
   });
+
+  // ---------- lighting variety (Dan 12/09: "more lighting variety, shine and shadows") ----------
+  // the hilltop shrine: a ring of old moonstones around the east fragment, lit cold blue from within
+  {
+    const hl = HILLS[0];
+    const top = terrainAt(hl.x, hl.z);
+    warmLight(hl.x, top + 1.6, hl.z, 2.6, 11, 0x6fc4ff);
+    const rocksIds = ['rock_moss_set_01', 'rock_moss_set_02', 'boulder_01'];
+    // three old standing stones on top, around the fragment
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2 + 0.9;
+      place('rock_moss_set_02', hl.x + Math.cos(a) * 2.6, hl.z + Math.sin(a) * 2.6, { height: 1.5 + i * 0.3, rot: a, radius: 0.5 });
+    }
+    // rock showing through the slope all round (so the rise reads from above), open on the west where the steps climb
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * Math.PI * 2;
+      if (Math.cos(a) < -0.8) continue;   // the west side stays open
+      const r = hl.r * (hl.flat + (1 - hl.flat) * 0.45) + Math.sin(i * 7.1) * 0.4;
+      const id = models.rock_face_01 && i % 3 === 0 ? 'rock_face_01' : rocksIds[i % 3];
+      place(id, hl.x + Math.cos(a) * r, hl.z + Math.sin(a) * r, { height: 0.9 + (i % 4) * 0.35, rot: a + Math.PI / 2, radius: 0.7, y: -0.5 });
+    }
+    // flat stepping stones up the west slope
+    const stepMat = new THREE.MeshStandardMaterial({ ...tiled(TEX.cobble, 0.5, 0.5), color: 0x9a968c, envMapIntensity: ENV_INTENSITY });
+    for (let i = 0; i < 6; i++) {
+      const d = hl.r * hl.flat + 0.3 + i * ((hl.r - hl.r * hl.flat) / 6);
+      const x = hl.x - d;
+      const z = hl.z + Math.sin(i * 1.9) * 0.35;
+      const s = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.82, 0.22, 9), stepMat);
+      s.position.set(x, terrainAt(x, z) + 0.04, z);
+      s.rotation.y = i * 0.7;
+      s.castShadow = s.receiveShadow = true;
+      scene.add(s);
+    }
+    // a low stone plinth under where the fragment floats
+    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.7, 0.5, 8), new THREE.MeshStandardMaterial({ ...tiled(TEX.wall, 1, 0.5),
+      color: 0x8e8e8a, envMapIntensity: ENV_INTENSITY }));
+    plinth.position.set(FRAGMENTS[2][0], top + 0.25, FRAGMENTS[2][1]);
+    plinth.castShadow = plinth.receiveShadow = true;
+    scene.add(plinth);
+  }
+  // the west fragment lies by a still, moonlit pool: pale silver light
+  warmLight(FRAGMENTS[0][0] + 1.2, 1.3, FRAGMENTS[0][1] - 0.8, 1.8, 9, 0xb8c8ff);
+  // puddles in the clearings and on the road: dark, mirror-smooth water that catches the fires and the moon
+  {
+    const pud = new THREE.MeshPhysicalMaterial({ color: 0x0a0c10, roughness: 0.04, metalness: 0.0, clearcoat: 1, clearcoatRoughness: 0.02,
+      transparent: true, alphaMap: softDisc, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, envMapIntensity: 0.3 });
+    const spots = [[FRAGMENTS[0][0] + 1.4, FRAGMENTS[0][1] + 1.2, 3.2], [0.8, 27.5, 1.6], [-1.6, 18.8, 1.2], [1.2, 9.5, 1.5], [-2.5, 1.5, 2.0],
+      [3.4, -3.5, 1.4], [-0.6, -15.5, 1.3], [0.9, -22.8, 1.7], [-3.5, -37.5, 2.2], [4.2, -43.5, 1.8], [-10.8, 19.6, 1.4], [11.0, 16.5, 1.3]];
+    for (const [x, z, s] of spots) {
+      const m = new THREE.Mesh(new THREE.CircleGeometry(s, 24), pud);
+      m.rotation.x = -Math.PI / 2;
+      m.scale.y = 0.6 + Math.random() * 0.4;
+      m.rotation.z = Math.random() * 6.3;
+      m.position.set(x, 0.02 + terrainAt(x, z), z);
+      m.receiveShadow = true;
+      scene.add(m);
+    }
+  }
   function lumenLines() {
     switch (quest.stage) {
       case 0: return [
@@ -1362,6 +1453,8 @@ function start() {
   // Dan 12/09: when the guardian falls, a rift portal home opens in its arena
   const riftPortal = buildRiftPortal({ scene, x: ARENA.x + 6.5, z: ARENA.z - 5 });
   const inHub = p => hub.contains(p);
+  // the ground's height anywhere: the hub's terrace and stairs, or the first map's hills
+  const groundHeight = p => (inHub(p) ? hub.groundAt(p) : terrainAt(p.x, p.z));
   // the game starts in the hub (?map=ruins starts by Lumen's camp, as before)
   if (params.get('map') !== 'ruins') {
     hero.holder.position.set(hub.spawn.x, 0, hub.spawn.z);
@@ -1692,7 +1785,7 @@ function start() {
   // ---------- jump / duck / parry (defense.js) and the height cues over attackers (cues.js) ----------
   const defense = createDefense({
     scene, hero, time: () => gameTime, cooldowns: () => cooldowns, shared: () => SHARED_WORLD,
-    groundAt: p => (inHub(p) ? hub.groundAt(p) : 0),
+    groundAt: p => groundHeight(p),
     fx: {
       landDust: p => burst(p.x, 0.05, p.z, 6, DUST, { speed: 1.2, life: 0.4, size: 0.16, gravity: -0.5, up: 0.3 }),
       label: (p, y, text, color, big) => damageNumber(p.x, y, p.z, text, color, big),
@@ -1725,8 +1818,12 @@ function start() {
     const hit = new THREE.Vector3();
     if (!raycaster.ray.intersectPlane(groundPlane, hit)) return null;
     // on raised ground (the hub's terrace), aim at its real height so clicks land where the cursor is
-    const h = inHub(hit) ? hub.groundAt(hit) : 0;
-    if (h > 0.01) raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -h), hit);
+    // two refinements: land on the plane at the ground's height under the first guess, then under the second
+    for (let k = 0; k < 2; k++) {
+      const h = groundHeight(hit);
+      if (Math.abs(h) < 0.01) break;
+      raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -h), hit);
+    }
     return hit;
   }
   renderer.domElement.addEventListener('pointerdown', (e) => {
@@ -2215,7 +2312,7 @@ function start() {
       // out of the corpse in one arc (tumbling), two small bounces, then it rests and slowly turns
       const k = 1 - Math.pow(1 - Math.min(1, age / (T_ARC + T_B1)), 2);
       d.group.position.lerpVectors(d.from, d.to, k);
-      d.group.position.y = 0.3 + hopHeight(age, d.item.rarity);
+      d.group.position.y = 0.3 + groundHeight(d.group.position) + hopHeight(age, d.item.rarity);
       if (!d.landed && age >= T_ARC) landDrop(d);
       if (!d.landed) {
         d.shard.rotation.x += dt * 11;
@@ -3144,7 +3241,7 @@ function start() {
       }
     }
     pushOut(g, 0.2);
-    g.y = 1.4 + Math.sin(gameTime * 2.3 + e.seed) * 0.25;
+    g.y = 1.4 + terrainAt(g.x, g.z) + Math.sin(gameTime * 2.3 + e.seed) * 0.25;
     e.halo.material.opacity = e.pulse > 0 ? 1 : 0.75 + Math.sin(gameTime * 6 + e.seed) * 0.2;
     if (Math.random() < 0.6) {
       emit({ x: g.x, y: g.y, z: g.z, vx: (Math.random() - 0.5) * 0.5, vy: -0.2, vz: (Math.random() - 0.5) * 0.5,
@@ -3161,7 +3258,7 @@ function start() {
         // winding up: turns slowly, so dashing around it works
         turnTowards(e.root, facing, dt, 3);
         const t = (now - e.attack.start) / (e.attack.windup || T.windup);
-        e.attack.tele.group.position.set(g.x, 0.1, g.z);
+        e.attack.tele.group.position.set(g.x, 0.1 + terrainAt(g.x, g.z), g.z);
         e.attack.tele.aim(e.root.rotation.y);
         e.attack.tele.set(t);
         // the arm shows the height: raised overhead (high), drawn back at the shoulder (mid), swung low (low)
@@ -3257,6 +3354,7 @@ function start() {
         if (Math.abs(e.kb.x) + Math.abs(e.kb.z) < 0.05) e.kb = null;
         pushOut(g, 0.45);
       }
+      if (e.type === 'hollow') g.y = terrainAt(g.x, g.z);   // walking up and down the hills
       e.stagger = Math.max(0, (e.stagger || 0) - dt * 2.2);
       if (e.body) e.body.rotation.x = (e.type === 'hollow' && !slimeMobs.on ? 0.22 : 0) - e.stagger * 0.55;
       if (e.stunUntil > now) {
@@ -3800,7 +3898,7 @@ function start() {
     for (const f of fragments) {
       if (f.taken) continue;
       f.shard.rotation.y += dt * 1.5;
-      f.group.position.y = 1.0 + Math.sin(gameTime * 2 + f.seed) * 0.15;
+      f.group.position.y = 1.0 + terrainAt(f.group.position.x, f.group.position.z) + Math.sin(gameTime * 2 + f.seed) * 0.15;
       if (Math.random() < 0.3) {
         emit({ x: f.group.position.x + (Math.random() - 0.5) * 0.6, y: 0.4, z: f.group.position.z + (Math.random() - 0.5) * 0.6,
           vy: 0.8, life: 1.2, size: 0.08, color: STAR, wobble: 0.5 });
@@ -3993,7 +4091,8 @@ function start() {
     const bossFight = ['wake', 'fight'].includes(boss.state);
     cam.boss += ((bossFight ? 1 : 0) - cam.boss) * Math.min(1, dt * 1.5);
     const bp = boss.root.position;
-    cam.focus.lerp(tmpFocus.set(hp.x + (bp.x - hp.x) * 0.3 * cam.boss, 1.0, hp.z + (bp.z - hp.z) * 0.3 * cam.boss), Math.min(1, dt * 9));
+    cam.focus.lerp(tmpFocus.set(hp.x + (bp.x - hp.x) * 0.3 * cam.boss, 1.0 + groundHeight(hp) * 0.8, hp.z + (bp.z - hp.z) * 0.3 * cam.boss),
+      Math.min(1, dt * 9));
     // auto camera: low and cinematic while exploring, rises to a tactical view when something is hunting you
     let pitchDeg = cam.pitch + cam.boss * 4;
     let baseDist = cam.dist + cam.boss * 3;
@@ -4076,6 +4175,7 @@ function start() {
   const centerOf = e => new THREE.Vector3(e.root.position.x, e.root.position.y + (e.type === 'wisp' ? 0 : e.hitY), e.root.position.z);
   const spells = createSpells({
     scene, camera, renderer, orbs, walkable,
+    groundAt: p => groundHeight(p),
     blocked: p => obstacles.some(ob => Math.hypot(ob.x - p.x, ob.z - p.z) < ob.r),
     spellSpeed: () => spellSpeed,
     quality: () => quality.particles,
