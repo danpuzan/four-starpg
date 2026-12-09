@@ -44,6 +44,7 @@ const C = {
   bolt: [1.25, 1.8, 4.0], ice: [0.85, 1.8, 2.7], frost: [1.5, 2.1, 2.5],
   light: [3.3, 2.85, 2.0], shadowRim: [0.7, 0.2, 1.45], dusk: [0.38, 0.1, 0.75],
   gold: [3.0, 1.85, 0.5], goldDeep: [1.3, 0.6, 0.08], goldWhite: [4.0, 3.2, 1.6], silver: [1.8, 2.1, 2.5],
+  violet: [1.5, 0.75, 3.6],
 };
 
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -175,7 +176,12 @@ export function createSpells(ctx) {
       if (d > 1.0) discard;
       float soft = (1.0 - d) * (1.0 - d);
       float core = exp(-d * 10.0);
-      gl_FragColor = vec4(vC.rgb * (soft * 0.3 + core * 0.45) * vC.a, 1.0);
+      // definition (Dan 12/09: "add some definition and layer a few more colors"): each spark is layered,
+      // a white-hot centre, its own color, and a deeper, more saturated edge of the same hue
+      float m = max(max(vC.r, vC.g), max(vC.b, 1e-4));
+      vec3 deep = vC.rgb * (vC.rgb / m);
+      vec3 hot = mix(vC.rgb, vec3(m), 0.55);
+      gl_FragColor = vec4((deep * soft * 0.3 + vC.rgb * soft * soft * 0.12 + hot * core * 0.42) * vC.a, 1.0);
     }`;
   const smokeFrag = `
     uniform sampler2D map;
@@ -290,10 +296,16 @@ export function createSpells(ctx) {
     const c = Math.max(1, Math.round(n * ctx.quality()));
     for (let i = 0; i < c; i++) fn(i);
   }
-  const flame = (p, v, s = 1) => glow.spawn({ p, v, life: rand(0.35, 0.75) * s, size: rand(0.24, 0.4) * s, size1: 0.04,
-    color: C.fireHot, color1: C.ember, drag: 1.2, grav: -1.5, turb: 5 });
+  // fire is never one orange: most tongues run hot-orange to ember, some burn gold-white, a few go crimson
+  const FLAMES = [[C.fireHot, C.ember, 0.7], [[3.8, 3.0, 1.4], [2.0, 0.55, 0.06], 0.18], [[2.6, 0.6, 0.3], [0.55, 0.05, 0.05], 0.12]];
+  const pickFlame = () => { let r = Math.random(); for (const f of FLAMES) { if ((r -= f[2]) <= 0) return f; } return FLAMES[0]; };
+  const flame = (p, v, s = 1) => {
+    const [c0, c1] = pickFlame();
+    glow.spawn({ p, v, life: rand(0.35, 0.75) * s, size: rand(0.24, 0.4) * s, size1: 0.04, color: c0, color1: c1, drag: 1.2, grav: -1.5, turb: 5 });
+  };
+  // lightning sparks: blue-white, with a share cooling to violet
   const spark = (p, v, color = C.bolt, life = 0.35) => glow.spawn({ p, v, life: rand(life * 0.5, life), size: rand(0.045, 0.08), size1: 0.01,
-    color: [3, 3.3, 4.2], color1: color, drag: 2.2, grav: 6 });
+    color: [3, 3.3, 4.2], color1: color === C.bolt && Math.random() < 0.3 ? C.violet : color, drag: 2.2, grav: 6 });
   const puff = (p, v, color, size, life, alpha = 0.5) => smoke.spawn({ p, v, life, size, size1: size * 2.6, color, alpha,
     drag: 1.4, grav: -0.6, turb: 1.2 });
 
@@ -311,7 +323,10 @@ export function createSpells(ctx) {
       float glow = (1.0 - d) * (1.0 - d);
       float core = exp(-d * d * 22.0);
       float ends = smoothstep(0.0, 0.05, vUv.x) * smoothstep(1.0, 0.95, vUv.x);
-      gl_FragColor = vec4((uColor * glow * 0.7 + vec3(0.6) * core * uCore) * uAlpha * ends, 1.0);
+      // three layers across the strip: deep-hued outer glow, the color itself, a thin white-hot core
+      float m = max(max(uColor.r, uColor.g), max(uColor.b, 1e-4));
+      vec3 deep = uColor * (uColor / m);
+      gl_FragColor = vec4((deep * glow * 0.5 + uColor * glow * glow * 0.35 + vec3(0.6) * core * uCore) * uAlpha * ends, 1.0);
     }`;
   const _tan = V();
   const _view = V();
@@ -469,13 +484,22 @@ export function createSpells(ctx) {
     });
   }
   // a bright core with a soft halo around it
+  // layered: a white-hot centre, the colored core, a deeper-hued halo, and a faint dark ring behind it all
+  // so the head of a spell keeps a readable edge on bright ground
   function glowBall(color, r, halo) {
     const g = new THREE.Group();
+    const m = Math.max(...color);
+    const dark = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0x050408, transparent: true, opacity: 0.4,
+      depthWrite: false, fog: false }));
+    dark.scale.setScalar(halo * 0.75);
+    dark.renderOrder = 4;
     const core = new THREE.Mesh(SPH, addMat(color));
     core.scale.setScalar(r);
-    const h = new THREE.Sprite(spriteMat(glowTex, color.map(c => c * 0.45)));
+    const hot = new THREE.Mesh(SPH, addMat(color.map(c => (c + m) * 0.5)));
+    hot.scale.setScalar(r * 0.55);
+    const h = new THREE.Sprite(spriteMat(glowTex, color.map(c => c * (c / m) * 0.45)));
     h.scale.setScalar(halo);
-    g.add(core, h);
+    g.add(dark, core, hot, h);
     scene.add(g);
     return g;
   }
@@ -524,7 +548,10 @@ export function createSpells(ctx) {
           float body = pow(abs(dot(normalize(vN), normalize(vV))), 1.8);
           float streak = 0.68 + 0.32 * sin(vUv.x * 50.0 + vUv.y * 8.0 - uTime * 28.0) * sin(vUv.x * 19.0 + uTime * 7.0);
           float fade = smoothstep(1.0, 0.2, vUv.y) * smoothstep(0.0, 0.015, vUv.y);
-          gl_FragColor = vec4(uColor * body * streak * fade * uBright, 1.0);
+          // deeper hue at the beam's edges, whiter down its middle
+          float m = max(max(uColor.r, uColor.g), max(uColor.b, 1e-4));
+          vec3 col = mix(uColor * (uColor / m), mix(uColor, vec3(m), 0.45), body);
+          gl_FragColor = vec4(col * body * streak * fade * uBright, 1.0);
         }`,
       transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
     });
@@ -553,7 +580,11 @@ export function createSpells(ctx) {
     });
     return m;
   }
-  const shockwave = (p, color, radius, dur = 0.5) => decal(ringTex, p, 0.5, color, dur, { grow: (radius * 2) / 0.5 - 1, curve: k => (1 - k) * (1 - k) });
+  // a glowing ring with a dark ring just outside it, so the blast has an edge against the bloom
+  const shockwave = (p, color, radius, dur = 0.5) => {
+    decal(ringTex, p, 0.5, [0.03, 0.025, 0.035], dur * 0.8, { grow: (radius * 2.25) / 0.5 - 1, curve: k => 0.55 * (1 - k), blending: THREE.NormalBlending });
+    return decal(ringTex, p, 0.5, color, dur, { grow: (radius * 2) / 0.5 - 1, curve: k => (1 - k) * (1 - k) });
+  };
 
   // ---------- helpers for aiming and moving things ----------
   // Skillshots (Dan 12/09): nothing locks on. Projectiles fly straight along the aim and hit the first thing they
@@ -1451,8 +1482,9 @@ export function createSpells(ctx) {
         rings.forEach(m => m.quaternion.slerp(q, Math.min(1, dt * 18)));
         if (!g.userData.locked) {
           g.userData.locked = true;
-          core.children[0].material.color.setRGB(...coreCol);
-          core.children[1].material.color.setRGB(...coreCol.map(c => c * 0.45));
+          core.children[1].material.color.setRGB(...coreCol);   // [dark, core, hot, halo]: see glowBall
+          core.children[2].material.color.setRGB(...coreCol.map(c => c * 0.75));
+          core.children[3].material.color.setRGB(...coreCol.map(c => c * 0.45));
           core.scale.setScalar(1.5);
           flash(g.position, outcome === 'tarnish' ? [0.6, 0.5, 0.4] : [1, 0.85, 0.5], 6, 0.3);
           ctx.label(g.position.clone().add(V(0, 1.4, 0)), { ruin: 'Golden Ruin', starfall: 'Starfall', tarnish: 'Tarnished' }[outcome],
