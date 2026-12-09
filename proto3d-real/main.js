@@ -1464,6 +1464,14 @@ function start() {
   }
   document.querySelectorAll('[data-speed]').forEach(b => b.addEventListener('click', () => setSpellSpeed(+b.dataset.speed)));
   setSpellSpeed([100, 80, 65].includes(+params.get('speed')) ? +params.get('speed') : 80);
+  // enemy damage test: how hard every enemy blow and missile hits (panel row, or ?dmg=100|150|200)
+  let enemyDamage = 1.5;
+  function setEnemyDamage(pct) {
+    enemyDamage = pct / 100;
+    document.querySelectorAll('[data-edmg]').forEach(b => b.classList.toggle('on', +b.dataset.edmg === pct));
+  }
+  document.querySelectorAll('[data-edmg]').forEach(b => b.addEventListener('click', () => setEnemyDamage(+b.dataset.edmg)));
+  setEnemyDamage([100, 150, 200].includes(+params.get('dmg')) ? +params.get('dmg') : 150);
 
   // ---------- the Hollow Warden: guardian of the fallen star ----------
   // Built after Dan's ink sketch: a hunched brute with knuckle-dragging forearms, a horned, spiked bone mask
@@ -2721,6 +2729,8 @@ function start() {
           { speed: 3, life: 0.25, size: 0.1, gravity: 4 });
       }
     }
+    // enemy damage test (Dan 12/09: mobs felt too easy); Starstruck champions also hit a third harder
+    amount *= enemyDamage * (opt.src && opt.src.champion ? 1.3 : 1);
     amount = Math.max(1, Math.round(amount * (1 - stats.reduction)));   // armor
     hero.hp -= amount;
     lastCombat = clock.elapsedTime;
