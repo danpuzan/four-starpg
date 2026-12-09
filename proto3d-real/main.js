@@ -1356,8 +1356,9 @@ function start() {
   }
   // ---------- the hub town (hub.js, data/hub.js) and the portal home from this map ----------
   // The hub sits far east in the same world (no loading); portals fade out and move you between the two.
-  const hub = createHub({ scene, tex: { floor: TEX.brickFloor, wall: TEX.brickWall, roof: TEX.wall }, models, obstacles });
+  const hub = createHub({ scene, tex: { floor: TEX.brickFloor, wall: TEX.brickWall, roof: TEX.wall }, models, obstacles, occ });
   const homePortal = buildHomePortal({ scene, tex: { wall: TEX.brickWall }, obstacles });
+  hub.adoptPortal(homePortal);
   // Dan 12/09: when the guardian falls, a rift portal home opens in its arena
   const riftPortal = buildRiftPortal({ scene, x: ARENA.x + 6.5, z: ARENA.z - 5 });
   const inHub = p => hub.contains(p);
@@ -3775,7 +3776,11 @@ function start() {
     if (promptEl.textContent !== promptText) promptEl.textContent = promptText;
     if (!npc && shopEl.style.display === 'block') closeShop();   // walked away from the merchant
     if (stashOpen && !npc) toggleInventory(false);
-    // the hub and the portals between maps
+    // the hub and the portals between maps. Its lights only exist while you are there (every light in the scene costs
+    // every material), and its fog is thinner: a town square, not a forest
+    const here = inHub(hp);
+    if (hub.group.visible !== here) hub.group.visible = here;
+    if (scene.fog && scene.fog.density !== undefined) scene.fog.density = here ? 0.014 : 0.034;
     hub.update(vdt, gameTime);
     homePortal.update(gameTime);
     riftPortal.update(gameTime);
@@ -3948,7 +3953,9 @@ function start() {
       emit({ x: hp.x + Math.cos(a) * d, y: 0.3 + Math.random() * 1.6, z: hp.z + Math.sin(a) * d, vx: (Math.random() - 0.5) * 0.3,
         vz: (Math.random() - 0.5) * 0.3, life: 4, size: 0.09, color: FIREFLY, wobble: 0.7 });
     }
+    const inTown = inHub(hp);   // the forest's ground mist stays in the forest: in the town it greys out the wet stone
     for (const m of mists) {
+      m.mesh.visible = !inTown;
       m.tex.offset.x += m.vx * dt * 10;
       m.tex.offset.y += m.vy * dt * 10;
       m.mesh.position.x = Math.round(hp.x / MIST_TILE) * MIST_TILE;

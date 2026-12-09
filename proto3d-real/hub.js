@@ -2,17 +2,108 @@
 // Built from Poly Haven CC0 scans (brick_pavement, castle_brick_07, castle_wall_slates, the props) plus simple shapes.
 // Layout and tuning: data/hub.js. main.js handles walking, the portals' travel and the shop / stash panels.
 import * as THREE from 'three';
+import { GLTFLoader } from '../lib3d/jsm/loaders/GLTFLoader.js';
 import { glowMat } from './gfx.js';
-import { HUB, PORTALS, NPCS, BUILDINGS, LANTERNS, RUINS_HOME_PORTAL } from './data/hub.js';
+import { HUB, PORTALS, NPCS, BUILDINGS, KIT, PROPS, LANTERNS, BRAZIERS, BANNERS, RUINS_HOME_PORTAL } from './data/hub.js';
+
+// the hub loads its own art in the background (its own loaders: main.js's loading manager starts the game when its
+// list is done, so nothing may be added to it later)
+const loader = new GLTFLoader();
+const texLoader = new THREE.TextureLoader();
+function pbr(name) {
+  const set = {
+    map: texLoader.load(`textures/${name}_diff_1k.jpg`),
+    normalMap: texLoader.load(`textures/${name}_nor_gl_1k.jpg`),
+    roughnessMap: texLoader.load(`textures/${name}_rough_1k.jpg`),
+  };
+  set.map.encoding = THREE.sRGBEncoding;
+  for (const t of Object.values(set)) {
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = 4;
+  }
+  return set;
+}
+
+// small textures drawn in code
+function canvasTex(w, h, draw) {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c);
+  t.encoding = THREE.sRGBEncoding;
+  return t;
+}
+let soft = null;
+const softTex = () => soft || (soft = canvasTex(64, 64, (g, w) => {
+  const gr = g.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2);
+  gr.addColorStop(0, 'rgba(255,255,255,1)');
+  gr.addColorStop(0.4, 'rgba(255,255,255,0.45)');
+  gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr;
+  g.fillRect(0, 0, w, w);
+}));
+// the hub's banner: midnight-blue cloth, a gold four-point star, a gold hem and a swallowtail
+const bannerTex = () => canvasTex(128, 300, (g, w, h) => {
+  g.fillStyle = '#141a3a';
+  g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 400; i++) {   // weave
+    g.fillStyle = `rgba(255,255,255,${Math.random() * 0.03})`;
+    g.fillRect(Math.random() * w, Math.random() * h, 1, 3);
+  }
+  g.strokeStyle = '#c9a24a';
+  g.lineWidth = 5;
+  g.strokeRect(6, 6, w - 12, h - 40);
+  const cx = w / 2;
+  const cy = h * 0.42;
+  g.fillStyle = '#e6c46a';
+  g.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 - Math.PI / 2;
+    const r = i % 2 === 0 ? 42 : 11;
+    g.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+  }
+  g.closePath();
+  g.fill();
+  g.clearRect(cx - 22, h - 26, 44, 26);   // swallowtail notch
+  g.fillStyle = 'rgba(0,0,0,0)';
+});
+// dark, soft-edged band: grime and damp where a wall meets the street
+const grimeTex = () => canvasTex(16, 64, (g, w, h) => {
+  const gr = g.createLinearGradient(0, 0, 0, h);
+  gr.addColorStop(0, 'rgba(255,255,255,1)');
+  gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr;
+  g.fillRect(0, 0, w, h);
+});
 
 const C = HUB.center;
 const abs = ([x, z]) => [C.x + x, C.z + z];
 
 // Wet stone: the whole surface gets a damp sheen, and puddles (a noise pattern in world space) are dark, flat and
 // nearly mirror-smooth, so the moon, the lanterns and the portals shine in them.
-function wetten(mat, key, { sheen = 0.35, puddles = 0.6, scale = 0.16 } = {}) {
-  mat.customProgramCacheKey = () => 'wet-' + key;
+// occ (optional): main.js's see-through uniforms; tall parts standing between the camera and the hero (south of him,
+// within ~9 m to either side) are dithered away, the same cutaway the forest uses, so houses never hide you
+function wetten(mat, key, { sheen = 0.35, puddles = 0.6, scale = 0.16 } = {}, occ = null) {
+  mat.customProgramCacheKey = () => 'wet-' + key + (occ ? '-cut' : '');
   mat.onBeforeCompile = (sh) => {
+    if (occ) {
+      sh.uniforms.occHero = occ.occHero;
+      sh.uniforms.occRadius = occ.occRadius;
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform vec3 occHero;\nuniform float occRadius;')
+        .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+          if (occRadius > 0.0) {
+            float toward = vWetPos.z - occHero.z;
+            float cut = smoothstep(0.8, 2.6, toward) * smoothstep(19.0, 14.0, toward)
+              * smoothstep(10.0, 6.5, abs(vWetPos.x - occHero.x)) * smoothstep(1.3, 2.2, vWetPos.y) * 0.94;
+            vec2 p4 = mod(floor(gl_FragCoord.xy), 4.0);
+            vec2 a2 = mod(p4, 2.0);
+            vec2 b2 = floor(p4 / 2.0);
+            float bayer = 4.0 * mod(2.0 * a2.x + 3.0 * a2.y, 4.0) + mod(2.0 * b2.x + 3.0 * b2.y, 4.0);
+            if (cut > (bayer + 0.5) / 16.0) discard;
+          }`);
+    }
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWetPos;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWetPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
@@ -26,7 +117,8 @@ function wetten(mat, key, { sheen = 0.35, puddles = 0.6, scale = 0.16 } = {}) {
         }
         float wetFbm(vec2 p) { return wetNoise(p) * 0.55 + wetNoise(p * 2.3 + 7.1) * 0.3 + wetNoise(p * 5.1 + 3.7) * 0.15; }`)
       .replace('#include <map_fragment>', `#include <map_fragment>
-        float puddle = smoothstep(${(1 - puddles * 0.5).toFixed(2)}, ${(1.08 - puddles * 0.5).toFixed(2)}, wetFbm(vWetPos.xz * ${scale.toFixed(3)}));
+        float puddle = smoothstep(${(1 - puddles * 0.5).toFixed(2)}, ${(1.22 - puddles * 0.5).toFixed(2)}, wetFbm(vWetPos.xz * ${scale.toFixed(3)}));
+        puddle *= puddle;   // soft shores, no bright rim where the water starts
         diffuseColor.rgb *= mix(0.78, 0.42, puddle);   // wet stone is darker, standing water darker still`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         roughnessFactor = mix(roughnessFactor * (1.0 - ${sheen.toFixed(2)}), 0.04, puddle);`)
@@ -34,6 +126,76 @@ function wetten(mat, key, { sheen = 0.35, puddles = 0.6, scale = 0.16 } = {}) {
         normal = normalize(mix(normal, geometryNormal, puddle));   // water lies flat over the bricks`);
   };
   return mat;
+}
+
+// The street, made deep and varied (Dan 12/09: "the floor looks too flat, not detailed ... runescape-y rather than
+// PoE/Ocarina"): parallax occlusion mapping from the scan's height map lifts every brick out of its mortar as the
+// camera moves; the mortar collects dirt and moss; large patches of the street change to old cobbles; a slow, large
+// colour variation breaks the tiling. Applied on top of wetten() (the floor is a flat plane: tangent space = world).
+function streetDetail(mat, repeat) {
+  const lin = (f) => {
+    const t = texLoader.load(`textures/${f}`);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.copy(repeat);
+    return t;
+  };
+  const disp = lin('brick_pavement_disp_1k.jpg');
+  const ao = lin('brick_pavement_ao_1k.jpg');
+  const cobble = texLoader.load('textures/cobblestone_floor_08_diff_1k.jpg');
+  cobble.encoding = THREE.sRGBEncoding;
+  cobble.wrapS = cobble.wrapT = THREE.RepeatWrapping;
+  const wet = mat.onBeforeCompile;
+  mat.customProgramCacheKey = () => 'street';
+  mat.onBeforeCompile = (sh) => {
+    wet(sh);
+    sh.uniforms.dispMap = { value: disp };
+    sh.uniforms.aoStreet = { value: ao };
+    sh.uniforms.cobbleMap = { value: cobble };
+    const pom = (chunk) => THREE.ShaderChunk[chunk].replace(/vUv/g, 'pomUv');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform sampler2D dispMap;
+        uniform sampler2D aoStreet;
+        uniform sampler2D cobbleMap;
+        vec2 pomUv;
+        float streetH(vec2 uv) { return texture2D(dispMap, uv).r; }
+        // steep parallax with a linear refine: march the view ray down into the height field
+        vec2 parallaxUv(vec2 uv, vec3 V) {
+          const int N = 16;
+          float layer = 1.0 / float(N);
+          vec2 P = V.xy / max(V.z, 0.3) * 0.028;
+          vec2 d = P * layer;
+          float depth = 0.0;
+          vec2 cur = uv;
+          float h = 1.0 - streetH(cur);
+          for (int i = 0; i < N; i++) {
+            if (depth >= h) break;
+            cur -= d;
+            h = 1.0 - streetH(cur);
+            depth += layer;
+          }
+          vec2 prev = cur + d;
+          float after = h - depth;
+          float before = (1.0 - streetH(prev)) - depth + layer;
+          return mix(cur, prev, after / (after - before + 1e-5));
+        }`)
+      .replace('void main() {', `void main() {
+        vec3 Vw = normalize(cameraPosition - vWetPos);
+        pomUv = parallaxUv(vUv, vec3(Vw.x, -Vw.z, Vw.y));`)
+      .replace('#include <map_fragment>', pom('map_fragment') + `
+        float hgt = streetH(pomUv);
+        float mortar = smoothstep(0.42, 0.12, hgt);
+        // patches of old cobbles where the bricks were relaid long ago
+        float patchy = smoothstep(0.55, 0.7, wetFbm(vWetPos.xz * 0.07 + 13.0));
+        diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(cobbleMap, vWetPos.xz * 0.45).rgb * 0.62, patchy);
+        // big slow colour drift, then dirt and moss settling in the mortar, then the scan's own crevice shadows
+        diffuseColor.rgb *= mix(0.72, 1.12, wetFbm(vWetPos.xz * 0.045));
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.5, 0.58, 0.42), mortar * 0.7 * (1.0 - patchy));
+        diffuseColor.rgb *= mix(1.0, texture2D(aoStreet, pomUv).r, 0.8 * (1.0 - patchy));`)
+      .replace('#include <normal_fragment_maps>', pom('normal_fragment_maps'))
+      .replace('#include <roughnessmap_fragment>', pom('roughnessmap_fragment') + `
+        roughnessFactor = mix(roughnessFactor, roughnessFactor * 0.55, mortar);   // the mortar holds the water`);
+  };
 }
 
 // box UVs in metres, so a texture tiles at the same size on every face of every building
@@ -84,19 +246,18 @@ function portalMaterial(color, lit) {
 }
 export function buildPortal({ scene, mats, obstacles, x, z, face, color, lit }) {
   const g = new THREE.Group();
-  const stone = mats.wall;
+  // a simple stone frame until the building kit has loaded; then useArch() swaps in the carved arch
+  const stone = new THREE.Group();
+  g.add(stone);
   const pillarGeo = boxUV(new THREE.BoxGeometry(0.9, 4.4, 0.9), 0.9, 4.4, 0.9, 1.6);
   for (const s of [-1, 1]) {
-    const p = new THREE.Mesh(pillarGeo, stone);
+    const p = new THREE.Mesh(pillarGeo, mats.wall);
     p.position.set(s * 1.9, 2.2, 0);
-    g.add(p);
+    stone.add(p);
   }
-  const lintel = new THREE.Mesh(boxUV(new THREE.BoxGeometry(4.9, 0.9, 1.0), 4.9, 0.9, 1.0, 1.6), stone);
+  const lintel = new THREE.Mesh(boxUV(new THREE.BoxGeometry(4.9, 0.9, 1.0), 4.9, 0.9, 1.0, 1.6), mats.wall);
   lintel.position.y = 4.65;
-  g.add(lintel);
-  const step = new THREE.Mesh(boxUV(new THREE.BoxGeometry(4.6, 0.18, 1.8), 4.6, 0.18, 1.8, 1.6), stone);
-  step.position.y = 0.09;
-  g.add(step);
+  stone.add(lintel);
   const veil = new THREE.Mesh(new THREE.PlaneGeometry(2.9, 4.0), portalMaterial(color, lit));
   veil.position.y = 2.2;
   veil.renderOrder = 8;
@@ -110,18 +271,36 @@ export function buildPortal({ scene, mats, obstacles, x, z, face, color, lit }) 
   shadows(g);
   scene.add(g);
   const right = new THREE.Vector3(Math.cos(face), 0, -Math.sin(face));
-  for (const s of [-1, 1]) obstacles.push({ x: x + right.x * s * 1.9, z: z + right.z * s * 1.9, r: 0.65 });
-  return { group: g, veil, update(t) { veil.material.uniforms.uTime.value = t; gem.rotation.y = t * 0.8; } };
+  for (const s of [-1, 1]) obstacles.push({ x: x + right.x * s * 2.05, z: z + right.z * s * 2.05, r: 0.7 });
+  return {
+    group: g,
+    veil,
+    update(t) {
+      veil.material.uniforms.uTime.value = t;
+      gem.rotation.y = t * 0.8;
+    },
+    // the kit's carved arch: wider and taller, so the veil grows to fill it and the gem moves up to the keystone
+    useArch(arch) {
+      stone.clear();
+      stone.add(shadows(arch));
+      veil.geometry.dispose();
+      veil.geometry = new THREE.PlaneGeometry(3.15, 5.4);
+      veil.position.y = 3.05;
+      gem.position.set(0, 6.95, 0.62);
+    },
+  };
 }
 
-export function createHub({ scene, tex, models, obstacles }) {
+export function createHub({ scene, tex, models, obstacles, occ }) {
   // ---- materials (Poly Haven CC0 scans) ----
   const floorMaps = tex.floor;
   for (const t of Object.values(floorMaps)) t.repeat.set(20, 20);
   // sky reflections kept low like the first map's (0.16) so the night stays dark; the wet floor a little more,
   // and its puddles reflect the lanterns and the portals through their low roughness
-  const ground = wetten(new THREE.MeshStandardMaterial({ ...floorMaps, color: 0x8a8780, envMapIntensity: 0.32 }), 'floor',
-    { sheen: 0.35, puddles: 0.42, scale: 0.42 });
+  // the stones themselves only slightly damp (an all-over sheen just mirrors the grey sky); the shine lives in the puddles
+  const ground = wetten(new THREE.MeshStandardMaterial({ ...floorMaps, color: 0x66625c, envMapIntensity: 0.22,
+    normalScale: new THREE.Vector2(2.2, 2.2) }), 'floor',
+    { sheen: 0.1, puddles: 0.5, scale: 0.42 });
   const wallMaps = tex.wall;
   const wall = wetten(new THREE.MeshStandardMaterial({ ...wallMaps, envMapIntensity: 0.2, color: 0xa8a49e }), 'wall', { sheen: 0.2, puddles: 0.0 });
   const roof = wetten(new THREE.MeshStandardMaterial({ ...tex.roof, color: 0x5f646d, envMapIntensity: 0.3 }), 'roof', { sheen: 0.45, puddles: 0.0 });
@@ -139,46 +318,101 @@ export function createHub({ scene, tex, models, obstacles }) {
   floor.rotation.x = -Math.PI / 2;
   floor.position.set(C.x, 0, C.z);
   floor.receiveShadow = true;
+  streetDetail(ground, floorMaps.map.repeat);
 
-  // ---- buildings: brick walls, slate roofs, a door, warm windows ----
+  // ---- buildings from the kit (art/hubkit.glb): brick ground floors on stone plinths, timber-framed plaster upper
+  // floors, tiled wet roofs, framed windows, arched doors. The kit's parts carry material names; each gets a scanned,
+  // wet material here, with the kit's grime (vertex colors) darkening the lower walls.
+  const kitMat = (maps, key, opts, extra = {}) => wetten(new THREE.MeshStandardMaterial({ ...maps, vertexColors: true,
+    envMapIntensity: 0.25, ...extra }), key, opts, occ);
+  const kitMats = {
+    brick: kitMat(pbr('castle_brick_07'), 'kbrick', { sheen: 0.38, puddles: 0 }, { normalScale: new THREE.Vector2(1.7, 1.7), color: 0xb0aaa3 }),
+    granite: kitMat(pbr('granite_wall'), 'kgranite', { sheen: 0.3, puddles: 0 }, { normalScale: new THREE.Vector2(1.3, 1.3), color: 0xa8a6a2 }),
+    plaster: kitMat(pbr('grey_plaster_02'), 'kplaster', { sheen: 0.12, puddles: 0 }, { color: 0xb9b2a6 }),
+    timber: kitMat(pbr('dark_wooden_planks'), 'ktimber', { sheen: 0.2, puddles: 0 }, { color: 0x8a7a6a }),
+    roof: kitMat(pbr('grey_roof_tiles'), 'kroof', { sheen: 0.5, puddles: 0 }, { normalScale: new THREE.Vector2(1.5, 1.5), envMapIntensity: 0.4 }),
+    planks: kitMat(pbr('brown_planks_05'), 'kplanks', { sheen: 0.15, puddles: 0 }, { color: 0x9a8270 }),
+    glow: windowGlow,
+    iron,
+  };
+  // collisions are known up front (from data), so walking works before the art has arrived
   for (const b of BUILDINGS) {
     const [x, z] = abs(b.at);
-    const body = add(new THREE.Mesh(boxUV(new THREE.BoxGeometry(b.w, b.h, b.d), b.w, b.h, b.d, 2.2), wall));
-    body.position.set(x, b.h / 2, z);
-    const r = Math.hypot(b.w, b.d) / 2 * 1.02;
-    const top = add(new THREE.Mesh(new THREE.ConeGeometry(r, b.h * 0.45, 4, 1), roof));
-    top.rotation.y = Math.PI / 4;
-    top.scale.set(b.w / (r * Math.SQRT2), 1, b.d / (r * Math.SQRT2));
-    top.position.set(x, b.h + b.h * 0.225, z);
-    const [dx, dz] = b.door;
-    const half = dx ? b.w / 2 : b.d / 2;
-    const fx = x + dx * (half + 0.02);
-    const fz = z + dz * (half + 0.02);
-    const faceAngle = Math.atan2(dx, dz);
-    if (models.large_castle_door) {
-      const door = fit(models.large_castle_door.clone(), 2.8);
-      door.position.x = fx - dx * 0.05;
-      door.position.z = fz - dz * 0.05;
-      door.rotation.y = faceAngle;
-      add(shadows(door, false));
+    const k = KIT[b.kind];
+    const across = b.door[0] !== 0;   // a door facing east/west turns the long side north-south
+    const fw = across ? k.d + 0.4 : k.w + 0.4;
+    const fd = across ? k.w + 0.4 : k.d + 0.4;
+    const along = fw >= fd ? [1, 0] : [0, 1];
+    const long = Math.max(fw, fd);
+    const rr = Math.min(fw, fd) / 2;
+    for (let t = -long / 2 + rr; t <= long / 2 - rr + 0.01; t += rr * 0.9) obstacles.push({ x: x + along[0] * t, z: z + along[1] * t, r: rr });
+  }
+  const archUsers = [];
+  let archPiece = null;
+  loader.load('art/hubkit.glb', (gltf) => {
+    const piece = (name) => {
+      const o = gltf.scene.getObjectByName(name);
+      o.traverse((m) => {
+        if (m.isMesh) m.material = kitMats[m.material.name] || kitMats.granite;
+      });
+      return o;
+    };
+    const v = new THREE.Vector3();
+    for (const b of BUILDINGS) {
+      const [x, z] = abs(b.at);
+      const o = piece(b.kind).clone();
+      o.position.set(x, 0, z);
+      o.rotation.set(0, Math.atan2(b.door[0], b.door[1]), 0);   // the kit's fronts face +Z
+      add(shadows(o));
+      // the kit's markers: chimney tops get smoke, the lamps by each door get a small star
+      o.updateMatrixWorld(true);
+      o.traverse((m) => {
+        if (m.name.startsWith('smoke')) smokeAt.push(m.getWorldPosition(new THREE.Vector3()));
+        if (m.name.startsWith('sconce')) {
+          m.getWorldPosition(v);
+          const s = starShape(0.1);
+          s.position.copy(v);
+          add(s);
+          const h = new THREE.Sprite(starHaloMat);
+          h.scale.setScalar(0.9);
+          h.position.copy(v);
+          add(h);
+        }
+      });
     }
-    // two lit windows beside the door, one above
-    const side = new THREE.Vector3(Math.cos(faceAngle), 0, -Math.sin(faceAngle));
-    for (const [s, y] of [[-1, 2.0], [1, 2.0], [0, b.h - 1.6]]) {
-      const w = add(new THREE.Mesh(new THREE.PlaneGeometry(0.9, 1.2), windowGlow));
-      w.position.set(fx + side.x * s * 2.1 + dx * 0.03, y, fz + side.z * s * 2.1 + dz * 0.03);
-      w.rotation.y = faceAngle;
-      const frame = add(new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.4), iron));
-      frame.position.copy(w.position).addScaledVector(new THREE.Vector3(dx, 0, dz), -0.01);
-      frame.rotation.y = faceAngle;
+    for (const at of smokeAt) {
+      for (let k = 0; k < 7; k++) {
+        const s = new THREE.Sprite(puffMat.clone());
+        add(s);
+        puffs.push({ s, at, t: k / 7, speed: 0.12 + Math.random() * 0.05, drift: Math.random() * 6 });
+      }
     }
-    shadows(body);
-    shadows(top);
-    // footprint as overlapping circles for walking collisions
-    const along = b.w >= b.d ? [1, 0] : [0, 1];
-    const long = Math.max(b.w, b.d);
-    const rr = Math.min(b.w, b.d) / 2 + 0.2;
-    for (let t = -long / 2 + rr; t <= long / 2 - rr + 0.01; t += rr) obstacles.push({ x: x + along[0] * t, z: z + along[1] * t, r: rr });
+    archPiece = piece('portal_arch');
+    archPiece.position.set(0, 0, 0);
+    for (const p of archUsers) p.useArch(archPiece.clone());
+  });
+
+  // ---- props (Poly Haven CC0): crates, barrels, planters, benches, iron gates ----
+  const PROP_R = { Barrel_01: 0.45, Barrel_02: 0.45, old_military_crate: 0.5, WoodenTable_01: 0.8, planter_box_01: 0.6,
+    potted_plant_01: 0.4, painted_wooden_bench: 0.9, large_iron_gate: 0.5 };
+  for (const p of PROPS) {
+    const [x, z] = abs(p.at);
+    if (PROP_R[p.id]) obstacles.push({ x, z, r: PROP_R[p.id] });
+  }
+  const propIds = [...new Set(PROPS.map(p => p.id))];
+  for (const id of propIds) {
+    loader.load(`models/${id}/${id}.gltf`, (gltf) => {
+      for (const p of PROPS.filter(q => q.id === id)) {
+        const o = fit(gltf.scene.clone(), p.h);
+        const [x, z] = abs(p.at);
+        o.position.x = x;
+        o.position.z = z;
+        o.position.y += p.y || 0;
+        o.rotation.y = p.rot || 0;
+        o.traverse((m) => { if (m.isMesh) m.material.envMapIntensity = 0.3; });
+        add(shadows(o));
+      }
+    });
   }
 
   // ---- the star dais in the middle, with the statue and a floating star ----
@@ -199,35 +433,185 @@ export function createHub({ scene, tex, models, obstacles }) {
   starLight.position.set(C.x, 4.2, C.z);
   group.add(starLight);
 
-  // ---- lanterns on iron posts; four of them really light the wet stone ----
-  const lanternLights = [];
+  // ---- star lamps (Dan 12/09): a street lamp taken apart - an iron post with an open cage, a star of light where the
+  // flame would be, and the lantern's cap floating above it, slowly rising and sinking ----
+  const lamps = [];
+  const starLampMat = glowMat([2.6, 2.2, 1.4]);
+  const starHaloMat = new THREE.SpriteMaterial({ map: softTex(), color: new THREE.Color(1.1, 0.85, 0.5), blending: THREE.AdditiveBlending,
+    transparent: true, depthWrite: false, toneMapped: false });
+  function starShape(size) {
+    // four long points and four short ones, like the stars on the rift portal
+    const g = new THREE.Group();
+    for (let i = 0; i < 8; i++) {
+      const s = new THREE.Mesh(new THREE.OctahedronGeometry(1, 0), starLampMat);
+      const long = i % 2 === 0;
+      s.scale.set(size * 0.18, size * (long ? 1.0 : 0.55), size * 0.18);
+      s.rotation.z = (i / 8) * Math.PI * 2;
+      g.add(s);
+    }
+    g.add(new THREE.Mesh(new THREE.SphereGeometry(size * 0.22, 12, 10), starLampMat));
+    return g;
+  }
   LANTERNS.forEach((at, i) => {
     const [x, z] = abs(at);
-    const post = add(new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 2.4, 8), iron));
-    post.position.set(x, 1.2, z);
-    if (models.Lantern_01) {
-      const l = fit(models.Lantern_01.clone(), 0.55);
-      l.position.x = x;
-      l.position.z = z;
-      l.position.y += 2.4;
-      add(l);
+    const lamp = new THREE.Group();
+    lamp.position.set(x, 0, z);
+    add(lamp);
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 0.35, 10), iron);
+    base.position.y = 0.17;
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 2.6, 10), iron);
+    post.position.y = 1.5;
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.03, 6, 16), iron);
+    collar.rotation.x = Math.PI / 2;
+    collar.position.y = 2.75;
+    lamp.add(base, post, collar);
+    // the open cage: four curved iron ribs and a ring, holding the star
+    for (let k = 0; k < 4; k++) {
+      const rib = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.015, 5, 12, Math.PI), iron);
+      rib.position.y = 3.05;
+      rib.rotation.y = (k / 4) * Math.PI;
+      rib.rotation.z = Math.PI / 2;
+      lamp.add(rib);
     }
-    const glow = add(new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), glowMat([2.4, 1.4, 0.55])));
-    glow.position.set(x, 2.65, z);
-    obstacles.push({ x, z, r: 0.25 });
-    if (i < 4) {
-      const pl = new THREE.PointLight(0xffb36b, 1.5, 10, 2);
-      pl.position.set(x, 2.6, z);
-      group.add(pl);
-      lanternLights.push({ light: pl, seed: Math.random() * 10 });
+    const star = starShape(0.28);
+    star.position.y = 3.05;
+    lamp.add(star);
+    const halo = new THREE.Sprite(starHaloMat);
+    halo.scale.setScalar(1.6);
+    halo.position.y = 3.05;
+    lamp.add(halo);
+    // the floating cap: a little iron roof with a finial, hovering over the cage
+    const cap = new THREE.Group();
+    const roofCone = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.3, 4), iron);
+    roofCone.rotation.y = Math.PI / 4;
+    const finial = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), iron);
+    finial.position.y = 0.2;
+    cap.add(roofCone, finial);
+    cap.position.y = 3.65;
+    lamp.add(cap);
+    shadows(lamp);
+    obstacles.push({ x, z, r: 0.3 });
+    let light = null;
+    if (i < 2) {
+      light = new THREE.PointLight(0xffd59a, 1.6, 11, 2);
+      light.position.set(x, 3.05, z);
+      group.add(light);
+    }
+    lamps.push({ star, cap, halo, light, seed: i * 1.7 });
+  });
+
+  // ---- braziers: iron fire bowls on legs either side of each portal, one warm light per portal ----
+  const braziers = [];
+  BRAZIERS.forEach((at, i) => {
+    const [x, z] = abs(at);
+    const b = new THREE.Group();
+    b.position.set(x, 0, z);
+    for (let k = 0; k < 3; k++) {
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.05, 1.05, 6), iron);
+      const a = (k / 3) * Math.PI * 2;
+      leg.position.set(Math.cos(a) * 0.22, 0.5, Math.sin(a) * 0.22);
+      leg.rotation.set(Math.sin(a) * 0.25, 0, -Math.cos(a) * 0.25);
+      b.add(leg);
+    }
+    const bowl = new THREE.Mesh(new THREE.SphereGeometry(0.42, 14, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), iron);
+    bowl.position.y = 1.15;
+    bowl.scale.y = 0.6;
+    const coals = new THREE.Mesh(new THREE.CircleGeometry(0.36, 14), glowMat([2.2, 0.7, 0.15]));
+    coals.rotation.x = -Math.PI / 2;
+    coals.position.y = 1.13;
+    b.add(bowl, coals);
+    add(shadows(b));
+    obstacles.push({ x, z, r: 0.45 });
+    braziers.push({ x, z, y: 1.2, seed: i });
+    if (i % 2 === 0) {
+      const [x2, z2] = abs(BRAZIERS[i + 1]);
+      const l = new THREE.PointLight(0xff9a4a, 2.0, 12, 2);
+      l.position.set((x + x2) / 2, 1.6, (z + z2) / 2);
+      group.add(l);
+      lamps.push({ light: l, fire: true, seed: i * 3.1 });
     }
   });
+
+  // ---- banners: midnight-blue cloth with a gold star, on tall poles, rippling in the wind ----
+  const bannerMat = new THREE.MeshStandardMaterial({ map: bannerTex(), roughness: 0.85, side: THREE.DoubleSide });
+  const banners = [];
+  for (const at of BANNERS) {
+    const [x, z] = abs(at);
+    const pole = add(new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 5.2, 8), iron));
+    pole.position.set(x, 2.6, z);
+    const arm = add(new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.3, 6), iron));
+    arm.rotation.z = Math.PI / 2;
+    arm.position.set(x, 5.0, z);
+    const cloth = add(new THREE.Mesh(new THREE.PlaneGeometry(1.1, 2.6, 6, 12), bannerMat));
+    cloth.position.set(x, 3.65, z);
+    cloth.castShadow = true;
+    banners.push({ cloth, base: Float32Array.from(cloth.geometry.attributes.position.array), seed: x * 0.3 + z });
+    obstacles.push({ x, z, r: 0.25 });
+  }
+
+  // ---- kerbstones and grime along every house front: where wall meets street, the stone is darker and wetter ----
+  const grime = new THREE.MeshBasicMaterial({ alphaMap: grimeTex(), color: 0x000000, transparent: true, opacity: 0.55, depthWrite: false });
+  const kerbMat = wetten(new THREE.MeshStandardMaterial({ ...pbr('granite_wall'), color: 0x8e8c88, envMapIntensity: 0.3 }), 'kerb',
+    { sheen: 0.35, puddles: 0 }, occ);
+  // the houses stand on a raised sidewalk of big worn flagstones with a granite kerb, not straight on the street
+  const flagMaps = pbr('granite_tile');
+  const flagMat = wetten(new THREE.MeshStandardMaterial({ ...flagMaps, color: 0x7c7974, envMapIntensity: 0.25,
+    normalScale: new THREE.Vector2(1.6, 1.6) }), 'flags', { sheen: 0.25, puddles: 0.35, scale: 0.6 });
+  const rocks = ['rock_moss_set_01', 'rock_moss_set_02', 'boulder_01'].filter(id => models[id]);
+  for (const b of BUILDINGS) {
+    const [x, z] = abs(b.at);
+    const k = KIT[b.kind];
+    const [dx, dz] = b.door;
+    const front = k.d / 2;
+    const along = k.w + 1.4;
+    const walk = 1.7;
+    const ang = Math.atan2(dx, dz);
+    const at = (dist, y) => new THREE.Vector3(x + dx * dist, y, z + dz * dist);
+    const slab = add(new THREE.Mesh(boxUV(new THREE.BoxGeometry(along, 0.16, walk), along, 0.16, walk, 1.6), flagMat));
+    slab.rotation.y = ang;
+    slab.position.copy(at(front + walk / 2, 0.08));
+    slab.receiveShadow = true;
+    const kerb = add(new THREE.Mesh(boxUV(new THREE.BoxGeometry(along + 0.1, 0.2, 0.32), along + 0.1, 0.2, 0.32, 1.2), kerbMat));
+    kerb.rotation.y = ang;
+    kerb.position.copy(at(front + walk + 0.12, 0.1));
+    kerb.receiveShadow = true;
+    // grime and damp at the foot of the kerb, out on the street
+    const g = add(new THREE.Mesh(new THREE.PlaneGeometry(along + 0.4, 1.4), grime));
+    g.rotation.set(-Math.PI / 2, 0, -ang);
+    g.position.copy(at(front + walk + 0.9, 0.012));
+    // moss-grown rubble at the corners where wall and sidewalk meet
+    if (rocks.length) {
+      const side = new THREE.Vector3(Math.cos(ang), 0, -Math.sin(ang));
+      for (const s of [-1, 1]) {
+        const r = fit(models[rocks[(Math.abs(Math.round(x + z)) + (s > 0 ? 1 : 0)) % rocks.length]].clone(), 0.28 + Math.random() * 0.22);
+        r.position.add(at(front + 0.35, 0.16)).addScaledVector(side, s * (along / 2 - 0.45));
+        r.rotation.y = Math.random() * 6;
+        add(shadows(r));
+      }
+    }
+  }
+
+  // ---- chimney smoke and fire: soft sprites rising and fading ----
+  const puffMat = new THREE.SpriteMaterial({ map: softTex(), color: 0x2c2e38, transparent: true, depthWrite: false, opacity: 0.0 });
+  const flameMat = new THREE.SpriteMaterial({ map: softTex(), color: new THREE.Color(2.4, 1.0, 0.25), blending: THREE.AdditiveBlending,
+    transparent: true, depthWrite: false, toneMapped: false });
+  const puffs = [];
+  const smokeAt = [];
+  const flames = [];
+  for (const br of braziers) {
+    for (let k = 0; k < 7; k++) {
+      const s = new THREE.Sprite(flameMat.clone());
+      add(s);
+      flames.push({ s, br, t: Math.random(), speed: 1.1 + Math.random() * 0.8 });
+    }
+  }
 
   // ---- portals ----
   const portals = PORTALS.map((p) => {
     const [x, z] = abs(p.at);
     return { ...p, x, z, ...buildPortal({ scene, mats, obstacles, x, z, face: p.face, color: p.color, lit: !!p.to }) };
   });
+  archUsers.push(...portals);
 
   // ---- the merchant's stall and the stash chest (placeholder figures until Dan draws them) ----
   const npcs = NPCS.map((n) => {
@@ -243,6 +627,17 @@ export function createHub({ scene, tex, models, obstacles }) {
       hood.position.set(x, 1.72, z - 1.9);
       const wares = add(new THREE.Mesh(new THREE.OctahedronGeometry(0.12), glowMat([0.9, 1.6, 3.2])));
       wares.position.set(x - 0.6, 1.15, z - 0.9);
+      // a striped awning on two poles over the stall
+      const awning = add(new THREE.Mesh(new THREE.PlaneGeometry(3.0, 1.9, 8, 4), new THREE.MeshStandardMaterial({
+        map: canvasTex(64, 64, (g, w) => { for (let i = 0; i < 8; i++) { g.fillStyle = i % 2 ? '#8a7f6a' : '#3c1820'; g.fillRect(i * w / 8, 0, w / 8, w); } }),
+        roughness: 0.95, side: THREE.DoubleSide, envMapIntensity: 0.2 })));
+      awning.rotation.x = -Math.PI / 2 + 0.38;
+      awning.position.set(x, 2.35, z - 1.2);
+      awning.castShadow = true;
+      for (const s of [-1, 1]) {
+        const pole = add(new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 2.1, 6), iron));
+        pole.position.set(x + s * 1.4, 1.05, z - 0.3);
+      }
       shadows(stall);
       shadows(robe);
       obstacles.push({ x, z: z - 1.2, r: 1.3 });
@@ -257,8 +652,14 @@ export function createHub({ scene, tex, models, obstacles }) {
   });
 
   return {
+    group,
     portals,
     npcs,
+    // other maps' portals (the one by Lumen's camp) get the carved arch too once the kit is in
+    adoptPortal(p) {
+      if (archPiece) p.useArch(archPiece.clone());
+      else archUsers.push(p);
+    },
     bounds: { minX: C.x - HUB.half, maxX: C.x + HUB.half, minZ: C.z - HUB.half, maxZ: C.z + HUB.half },
     spawn: { x: C.x + HUB.spawn.x, z: C.z + HUB.spawn.z },
     contains: p => Math.abs(p.x - C.x) < HUB.half + 30 && Math.abs(p.z - C.z) < HUB.half + 30,
@@ -266,7 +667,47 @@ export function createHub({ scene, tex, models, obstacles }) {
       for (const p of portals) p.update(t);
       star.rotation.y += dt * 0.7;
       star.position.y = 4.3 + Math.sin(t * 1.3) * 0.12;
-      for (const l of lanternLights) l.light.intensity = 1.5 * (0.85 + Math.sin(t * 9 + l.seed) * 0.08 + Math.random() * 0.06);
+      // star lamps: the star turns and breathes, the cap floats up and down above it, out of step with its neighbours
+      for (const l of lamps) {
+        if (l.star) {
+          l.star.rotation.z = t * 0.35 + l.seed;
+          l.star.rotation.y = Math.sin(t * 0.6 + l.seed) * 0.4;
+          l.star.scale.setScalar(1 + Math.sin(t * 2.1 + l.seed) * 0.06);
+          l.cap.position.y = 3.65 + Math.sin(t * 0.9 + l.seed) * 0.12;
+          l.halo.scale.setScalar(1.6 + Math.sin(t * 2.1 + l.seed) * 0.12);
+        }
+        if (l.light) l.light.intensity = (l.fire ? 2.0 : 1.6) * (0.86 + Math.sin(t * (l.fire ? 11 : 2.1) + l.seed) * 0.07 + (l.fire ? Math.random() * 0.1 : 0));
+      }
+      // brazier flames: rise, shrink and fade, then start again at the coals
+      for (const f of flames) {
+        f.t += dt * f.speed;
+        if (f.t > 1) f.t -= 1;
+        const k = f.t;
+        f.s.position.set(f.br.x + Math.sin(k * 9 + f.speed * 7) * 0.08, f.br.y + k * 0.9, f.br.z + Math.cos(k * 7 + f.speed * 5) * 0.08);
+        f.s.scale.setScalar(0.55 * (1 - k * 0.7));
+        f.s.material.opacity = Math.sin(k * Math.PI) * 0.9;
+      }
+      // chimney smoke: slow puffs that swell, drift east with the wind and thin out
+      for (const p of puffs) {
+        p.t += dt * p.speed;
+        if (p.t > 1) p.t -= 1;
+        const k = p.t;
+        p.s.position.set(p.at.x + k * 1.6 + Math.sin(k * 4 + p.drift) * 0.2, p.at.y + k * 3.2, p.at.z - k * 0.6);
+        p.s.scale.setScalar(0.5 + k * 2.2);
+        p.s.material.opacity = Math.sin(k * Math.PI) * 0.35;
+      }
+      // banners ripple: a travelling wave, stronger toward the free (lower) end
+      for (const b of banners) {
+        const pos = b.cloth.geometry.attributes.position;
+        for (let i = 0; i < pos.count; i++) {
+          const x = b.base[i * 3];
+          const y = b.base[i * 3 + 1];
+          const free = (1.3 - y) / 2.6;
+          pos.setZ(i, Math.sin(t * 2.2 + y * 2.5 + x * 1.5 + b.seed) * 0.12 * free);
+        }
+        pos.needsUpdate = true;
+        b.cloth.geometry.computeVertexNormals();
+      }
     },
   };
 }
