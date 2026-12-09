@@ -24,4 +24,18 @@ export const ATTACKS = {
   ],
 };
 
-export const BOSS = { hp: 900, wake: 13.5, speed: 2.6, cleave: 28, slam: 32, orbDamage: 10 };
+// The Warden (or the Smoke Wraith wearing its rig). Phase 2 starts below `phase2.below` of its life with a roar:
+// wind-ups shorter, moves faster, rests less between attacks.
+export const BOSS = { hp: 900, wake: 13.5, speed: 2.6, rest: 1.0, keepAway: 3.6,
+  phase2: { below: 0.5, windup: 0.75, speed: 1.25, rest: 0.6 } };
+
+// The boss's moves. It picks the first in `order` whose `when` fits (distance, phase, chance); otherwise `fallback`.
+//   height: the answer (none = a red area, get out);  range/arc: the warning cone;  hit*: the real reach of the blow
+export const BOSS_ATTACKS = {
+  roar: { windup: 1.8, at: 0.3 },   // the phase change, once
+  cleave: { windup: 1.0, height: 'low', range: 6, arc: 0.95, hitRange: 6.4, hitArc: 1.0, damage: 28, when: { maxDist: 6, chance: 0.6 } },
+  volley: { windup: 0.7, height: 'mid', count: 7, spread: 1.4, speed: 7, damage: 10, when: { phase: 2, minDist: 6, chance: 0.55 } },
+  slam: { windup: 1.4, radius: 3.2, hitRadius: 3.4, damage: 32, leapClamp: 9 },   // leaps onto where you stand
+  order: ['cleave', 'volley'],
+  fallback: 'slam',
+};

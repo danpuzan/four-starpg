@@ -19,14 +19,22 @@ import { createSmokeBoss } from './smokeboss.js';
 import { createSlimeMobs } from './slimemob.js';
 import { inkMaterial, outlineMaterial, inkify } from './inkstyle.js';
 import { createMocapHero, SOLDIER } from './mocaphero.js';
+import { glowMat } from './gfx.js';
+import { createTelegraph } from './telegraph.js';
+import { createAimView } from './aimview.js';
+import { createDefense } from './defense.js';
+import { createCues } from './cues.js';
 // game content and tuning live in data/ (12/09: content is data, code is systems)
-import { HERO, SKILLS, HEIGHT, JUMP, DUCK, GUARD, PARRY } from './data/combat.js';
-import { ENEMY, ATTACKS, BOSS } from './data/enemies.js';
+import { HERO, SKILLS, HEIGHT, PARRY } from './data/combat.js';
+import { ENEMY, ATTACKS, BOSS, BOSS_ATTACKS } from './data/enemies.js';
 import { START, CAMP, LUMEN_POS, RUINS, WEST, EAST, GATE, ARENA, STAR_POS, BOUNDS, SOUTH_PATH, NORTH_PATH, FRAGMENTS,
   PACKS, BOSS_ADDS, REWARD } from './data/world.js';
 
 const params = new URLSearchParams(location.search);
 const TEST_MODE = params.has('test');   // headless tests: drive frames with timers instead of the screen refresh
+// a shared world (future co-op, test with ?shared): the game never pauses or slows for one player, so hit-stop
+// only freezes what you see and the parry's slow motion is skipped
+const SHARED_WORLD = params.has('shared');
 
 // the camera never turns: it always looks north, like Path of Exile, so the level art can be built around it
 const PRESETS = {
@@ -1015,10 +1023,6 @@ function start() {
     scene.add(mesh);
     fxMeshes.push({ mesh, life, maxLife: life, grow, radius });
   }
-  function glowMat(color) {
-    return new THREE.MeshBasicMaterial({ color: new THREE.Color(...color), transparent: true, opacity: 1,
-      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
-  }
   function arcFx(x, z, angle, color = [2.4, 2.8, 3.4], inner = 1.0, outer = 2.5, y = 0.95) {
     const mesh = new THREE.Mesh(new THREE.RingGeometry(inner, outer, 28, 1, -Math.PI * 0.45, Math.PI * 0.9), glowMat(color));
     mesh.rotation.x = -Math.PI / 2;
@@ -1049,110 +1053,12 @@ function start() {
       }
     }
   }
-  // a shape on the ground that fills up until the blow lands: the player's cue to move or dash.
-  // Red when it has no height (get out of it); otherwise the height's color (orange low, gold mid, violet high).
-  // Enemy warnings must never be hidden or faked by the player's own spells (12/09 review), so only warnings have:
-  // a crisp dark outline, a bright rim that pulses faster as the blow nears, and they draw on top of everything
-  // on the ground. The player's spell marks stay soft, outline-free glows (spells.js).
-  const TELE_ORDER = 20;
-  function telegraph(kind, x, z, angle, radius, halfAngle = 0, height = null) {
-    const sector = (r0, r1, half) => new THREE.RingGeometry(r0, r1, 32, 1, -half, half * 2);
-    const geo = kind === 'circle' ? new THREE.CircleGeometry(radius, 48) : sector(0.01, radius, halfAngle);
-    const outlineGeo = kind === 'circle' ? new THREE.RingGeometry(radius, radius + 0.12, 48) : sector(0.01, radius + 0.12, halfAngle + 0.05);
-    const rimGeo = kind === 'circle' ? new THREE.RingGeometry(radius - 0.08, radius, 48) : sector(radius - 0.08, radius, halfAngle);
-    const col = height ? HEIGHT[height].color : [1.9, 0.3, 0.14];
-    // drawn after every spell mark and particle (render order) and lifted just above the spell marks, but still
-    // depth-tested so bodies standing in a warning hide it as usual
-    const onTop = (m, order) => {
-      m.renderOrder = order;
-      return m;
-    };
-    const outline = onTop(new THREE.Mesh(outlineGeo, new THREE.MeshBasicMaterial({ color: 0x050306, transparent: true, opacity: 0.55,
-      depthWrite: false, side: THREE.DoubleSide })), TELE_ORDER);
-    const edge = onTop(new THREE.Mesh(geo, glowMat(col.map(c => c * 0.68))), TELE_ORDER + 1);
-    edge.material.opacity = 0.3;
-    const fill = onTop(new THREE.Mesh(geo, glowMat(col)), TELE_ORDER + 2);
-    fill.material.opacity = 0.5;
-    fill.scale.setScalar(0.01);
-    const rim = onTop(new THREE.Mesh(rimGeo, glowMat(col.map(c => c * 1.3))), TELE_ORDER + 3);
-    const group = new THREE.Group();
-    const parts = [outline, edge, fill, rim];
-    for (const m of parts) {
-      m.rotation.x = -Math.PI / 2;
-      m.rotation.z = angle - Math.PI / 2;
-      group.add(m);
-    }
-    group.position.set(x, 0.1, z);
-    scene.add(group);
-    return {
-      group,
-      set(progress) {
-        fill.scale.setScalar(Math.max(0.01, progress));
-        rim.material.opacity = 0.55 + 0.45 * Math.sin(gameTime * (8 + progress * 22));
-      },
-      aim(a) { for (const m of parts) m.rotation.z = a - Math.PI / 2; },
-      remove() {
-        scene.remove(group);
-        for (const m of parts) {
-          m.geometry.dispose();
-          m.material.dispose();
-        }
-      },
-    };
-  }
-
-  // ---------- skill aim preview ----------
-  // Hold a skill key to see where it will go, release to cast (Dan 12/09: skillshots with visible reach).
-  // Projectiles show a lane as long as their range; ground spells the range ring plus where they land; melee a cone;
-  // novas a ring around the hero. Dash (E) still fires on the press.
-  const aimFill = glowMat([0.55, 0.75, 1.3]);
-  const aimEdge = glowMat([0.9, 1.15, 1.8]);
-  const aimView = new THREE.Group();   // sits on the hero
-  const aimTurn = new THREE.Group();   // turns toward the cursor; shapes point along its +x
-  const aimLand = new THREE.Group();   // the landing circle of a ground spell
-  aimView.add(aimTurn, aimLand);
-  aimView.visible = false;
-  scene.add(aimView);
-  let aimBuilt = null;
-  const flat = g => g.rotateX(-Math.PI / 2);
-  function buildAim(def) {
-    for (const g of [aimTurn, aimLand]) {
-      g.children.forEach(m => m.geometry.dispose());
-      g.clear();
-    }
-    aimView.children.filter(m => m.isMesh).forEach((m) => { m.geometry.dispose(); aimView.remove(m); });
-    const add = (group, geo, mat) => group.add(new THREE.Mesh(flat(geo), mat));
-    const { range, width, half, radius } = def;
-    if (def.shape === 'line') {
-      add(aimTurn, new THREE.PlaneGeometry(range, width).translate(range / 2, 0, 0), aimFill);
-      for (const s of [-1, 1]) add(aimTurn, new THREE.PlaneGeometry(range, 0.05).translate(range / 2, s * width / 2, 0), aimEdge);
-      add(aimTurn, new THREE.PlaneGeometry(0.05, width).translate(range, 0, 0), aimEdge);
-    } else if (def.shape === 'cone') {
-      add(aimTurn, new THREE.RingGeometry(0.4, range, 40, 1, -half, half * 2), aimFill);
-      add(aimTurn, new THREE.RingGeometry(range - 0.06, range, 40, 1, -half, half * 2), aimEdge);
-    } else if (def.shape === 'ground') {
-      add(aimView, new THREE.RingGeometry(range - 0.04, range, 96), aimEdge);
-      add(aimLand, new THREE.CircleGeometry(radius, 48), aimFill);
-      add(aimLand, new THREE.RingGeometry(radius - 0.06, radius, 48), aimEdge);
-    } else if (def.shape === 'self') {
-      add(aimView, new THREE.CircleGeometry(radius, 64), aimFill);
-      add(aimView, new THREE.RingGeometry(radius - 0.06, radius, 64), aimEdge);
-    }
-    aimBuilt = def;
-  }
+  // enemy attack warnings (telegraph.js) and the skill aim preview (aimview.js)
+  const telegraph = createTelegraph({ scene, time: () => gameTime });
+  const aimView = createAimView({ scene });
   function updateAim(def, now, ready) {
-    const c = def && !hero.dead && !dialog ? cursorGround() : null;
-    aimView.visible = !!c;
-    if (!c) return;
-    if (def !== aimBuilt) buildAim(def);
-    const p = hero.holder.position;
-    aimView.position.set(p.x, 0.07, p.z);
-    const a = Math.atan2(c.x - p.x, c.z - p.z);
-    aimTurn.rotation.y = a - Math.PI / 2;
-    const d = Math.min(def.range || 0, Math.hypot(c.x - p.x, c.z - p.z));
-    aimLand.position.set(Math.sin(a) * d, 0, Math.cos(a) * d);
-    aimFill.opacity = ready ? 0.2 : 0.06;   // dimmer while the skill is still cooling down
-    aimEdge.opacity = ready ? 0.55 : 0.2;
+    const show = def && !hero.dead && !dialog;
+    aimView(show ? def : null, hero.holder.position, show ? cursorGround() : null, ready);
   }
 
   // ---------- overlay: damage numbers, toasts, dialogue, boss bar ----------
@@ -1730,119 +1636,28 @@ function start() {
   const boltMat = glowMat(STAR);
   const boltGeo = new THREE.SphereGeometry(0.18, 10, 8);
 
-  // ---------- jump / duck / block (the answers to attack heights) ----------
-  const stance = { jump: null, jumpReady: 0, duckAt: -9, duckReady: 0, blockAt: -9, guardReady: 0, crouch: 0, guard: 0, weave: 0,
-    parryAt: -9, riposteUntil: 0 };
-  function jumpHeight(now) {
-    if (stance.jump === null) return 0;
-    const u = (now - stance.jump) / JUMP.time;
-    if (u >= 1) {
-      stance.jump = null;
-      stance.jumpReady = now + JUMP.recover;
-      burst(hero.holder.position.x, 0.05, hero.holder.position.z, 6, DUST, { speed: 1.2, life: 0.4, size: 0.16, gravity: -0.5, up: 0.3 });
-      return 0;
-    }
-    return 4 * JUMP.height * u * (1 - u);
-  }
-  const airborne = now => stance.jump !== null && jumpHeight(now) > 0.25;
-  const isDucking = now => now - stance.duckAt < DUCK.time;
-  const isGuarding = now => now - stance.blockAt < GUARD.time;
-  // a soft shadow under the hero while in the air, so a jump reads from the top-down camera
-  const jumpShadow = new THREE.Mesh(new THREE.CircleGeometry(0.42, 24).rotateX(-Math.PI / 2),
-    new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0, depthWrite: false }));
-  jumpShadow.position.y = 0.03;
-  scene.add(jumpShadow);
-  function updateStance(dt, now) {
-    const h = jumpHeight(now);
-    hero.holder.position.y = h;
-    jumpShadow.position.x = hero.holder.position.x;
-    jumpShadow.position.z = hero.holder.position.z;
-    jumpShadow.material.opacity = h > 0.01 ? 0.45 * (1 - h / (JUMP.height * 1.6)) : 0;
-    jumpShadow.scale.setScalar(1 - h * 0.25);
-    // the duck dips fast, holds under the blow and weaves to one side and back, then rises
-    const du = (now - stance.duckAt) / DUCK.time;
-    stance.crouch = du >= 0 && du < 1 ? Math.min(1, du / 0.15, (1 - du) / 0.25) : 0;
-    stance.weave = du >= 0 && du < 1 ? Math.sin(du * Math.PI * 2) * stance.crouch : 0;
-    stance.guard += ((isGuarding(now) ? 1 : 0) - stance.guard) * Math.min(1, dt * 22);
-  }
-  // the cue over an attacker: the blow's height and the key that answers it. A mid blow that can be parried also
-  // shows the parry bar: the marker reaches the centre notch as the blow lands; the bright stretch before the notch
-  // is when B counts as a perfect parry.
-  const cues = [];
-  function showCue(src, attack) {
-    const H = HEIGHT[attack.height];
-    const el = document.createElement('div');
-    el.className = 'hcue';
-    el.style.color = H.css;
-    el.innerHTML = '<span><b>' + H.label + '</b> ' + H.key + '</span>' + (attack.parry ? '<div class="pbar"><i class="zone"></i><i class="mark"></i></div>' : '');
-    overlay.appendChild(el);
-    const windup = attack.windup || ENEMY.hollow.windup;
-    const zone = el.querySelector('.zone');
-    if (zone) {
-      const z0 = Math.max(0, 1 - PARRY.window / windup) * 50;
-      zone.style.left = z0 + '%';
-      zone.style.width = (50 - z0) + '%';
-    }
-    cues.push({ el, src, attack, windup, mark: el.querySelector('.mark') });
-  }
-  function updateCues(now) {
-    for (let i = cues.length - 1; i >= 0; i--) {
-      const c = cues[i];
-      if (c.src.attack !== c.attack || !alive(c.src)) {
-        c.el.remove();
-        cues.splice(i, 1);
-        continue;
-      }
-      const g = c.src.root.position;
-      const s = toScreen(g.x, c.src.type === 'boss' ? 5.6 : 2.35, g.z);
-      c.el.style.left = s.x + 'px';
-      c.el.style.top = s.y + 'px';
-      if (c.mark) c.mark.style.left = Math.min(1, (now - c.attack.start) / c.windup) * 50 + '%';
-    }
-  }
-  // what the hero's answer did to a blow: avoided, parried, blocked, or nothing
-  function avoidLabel(text, height) {
-    const p = hero.holder.position;
-    damageNumber(p.x, 2.2, p.z, text, height ? HEIGHT[height].css : '#c9cce0');
-  }
-  // Dan: a perfect parry has to feel satisfying, in the animation and in what it gives you.
-  // Feel: a hard freeze, then a beat of slow motion, a white flash, a gold shockwave and sparks where the blades
-  // meet, and the hero's guard snaps into a deflecting sweep. Reward: the attacker reels (open to a punish), your
-  // next hit within 1.6 s is a Riposte (x2.5), and every cooldown drops by a second.
-  const RIPOSTE = { seconds: 1.6, mult: 2.5, refund: 1 };
-  const flashEl = document.createElement('div');
-  flashEl.style.cssText = 'position:absolute;inset:0;background:#fff8e0;opacity:0;pointer-events:none;z-index:15;transition:opacity 0.35s ease-out';
-  document.body.appendChild(flashEl);
-  function parried(src) {
-    const now = gameTime;
-    const p = hero.holder.position;
-    damageNumber(p.x, 2.4, p.z, 'PARRY', '#fff1c2', true);
-    hitStopUntil = performance.now() + 110;
-    slowMoUntil = performance.now() + 110 + 380;
-    cam.shake = Math.max(cam.shake, 0.3);
-    flashLight(p.x, 1.4, p.z, 0xffe7a0, 8, 0.4);
-    flashEl.style.transition = 'none';
-    flashEl.style.opacity = 0.55;
-    requestAnimationFrame(() => {
-      flashEl.style.transition = 'opacity 0.35s ease-out';
-      flashEl.style.opacity = 0;
-    });
-    stance.parryAt = now;
-    stance.riposteUntil = now + RIPOSTE.seconds;
-    for (const k in cooldowns) cooldowns[k] = Math.max(now, cooldowns[k] - RIPOSTE.refund);
-    ringFx(p.x, p.z, 2.6, [2.6, 2.0, 0.7], 0.45);
-    if (src) {
-      const g = src.root.position;
-      burst((p.x + g.x) / 2, 1.3, (p.z + g.z) / 2, 60, [3.2, 2.7, 1.4], { speed: 7, life: 0.4, size: 0.12, gravity: 4 });
-      if (src.type !== 'boss') {
-        src.stunUntil = now + 1.4;   // the attacker reels, open for a punish
-        src.stunShake = 0.5;
-        const d = Math.hypot(g.x - p.x, g.z - p.z) || 1;
-        src.kb = { x: (g.x - p.x) / d * 3, z: (g.z - p.z) / d * 3 };
-      }
-      src.pulse = 1;
-    }
-  }
+  // ---------- jump / duck / parry (defense.js) and the height cues over attackers (cues.js) ----------
+  const defense = createDefense({
+    scene, hero, time: () => gameTime, cooldowns: () => cooldowns, shared: () => SHARED_WORLD,
+    fx: {
+      landDust: p => burst(p.x, 0.05, p.z, 6, DUST, { speed: 1.2, life: 0.4, size: 0.16, gravity: -0.5, up: 0.3 }),
+      label: (p, y, text, color, big) => damageNumber(p.x, y, p.z, text, color, big),
+      hitStop: (ms) => { hitStopUntil = Math.max(hitStopUntil, performance.now() + ms); },
+      slowMo: (ms) => { slowMoUntil = performance.now() + ms; },
+      shake: (v) => { cam.shake = Math.max(cam.shake, v); },
+      light: (p, color, intensity, seconds) => flashLight(p.x, 1.4, p.z, color, intensity, seconds),
+      ring: (p, r, color, seconds) => ringFx(p.x, p.z, r, color, seconds),
+      sparks: (x, y, z) => burst(x, y, z, 60, [3.2, 2.7, 1.4], { speed: 7, life: 0.4, size: 0.12, gravity: 4 }),
+      blockSparks: () => {
+        const p = hero.holder.position;
+        const a = hero.holder.rotation.y;
+        burst(p.x + Math.sin(a) * 0.5, 1.2, p.z + Math.cos(a) * 0.5, 12, [2.4, 2.0, 1.1], { speed: 3, life: 0.25, size: 0.1, gravity: 4 });
+      },
+    },
+  });
+  const stance = defense.stance;
+  const cues = createCues({ overlay, toScreen, alive: e => alive(e), defaultWindup: ENEMY.hollow.windup });   // alive is defined further down
+  const showCue = (src, attack) => cues.show(src, attack);
 
   // ---------- input ----------
   const keys = {};
@@ -1904,22 +1719,8 @@ function start() {
       else if (!hero.dead && Math.hypot(hero.holder.position.x - LUMEN_POS.x, hero.holder.position.z - LUMEN_POS.z) < 3.2) talkToLumen();
     }
     if (dialog) return;
-    if (!hero.dead && !e.repeat) {
-      const now = gameTime;
-      if (k === ' ') {
-        e.preventDefault();
-        if (stance.jump === null && now >= stance.jumpReady) stance.jump = now;   // works while running too
-      }
-      // Z and B never overlap: you can't guard mid-duck or duck mid-guard
-      if (k === 'z' && now >= stance.duckReady && !isGuarding(now)) {
-        stance.duckAt = now;
-        stance.duckReady = now + DUCK.time + DUCK.cooldown;
-      }
-      if (k === 'b' && now >= stance.guardReady && !isDucking(now)) {
-        stance.blockAt = now;
-        stance.guardReady = now + GUARD.cooldown;
-      }
-    }
+    if (k === ' ') e.preventDefault();   // Space would scroll the page
+    if (!hero.dead && !e.repeat) defense.press(k, gameTime);   // Space jump, V duck, B parry
     if ((SKILLS[k] || classSkill(k)) && !e.repeat) {
       if (skillAim(k)) aiming = k;
       else buffered = { key: k, at: gameTime };
@@ -2598,10 +2399,9 @@ function start() {
   }
   // every hero hit goes through here: skill base damage + flat gear damage, times level/gear %, maybe a crit
   function heroHit(e, base, mult = 1) {
-    if (stance.riposteUntil > gameTime && alive(e)) {
-      // the first hit after a perfect parry
-      stance.riposteUntil = 0;
-      mult *= RIPOSTE.mult;
+    const riposte = alive(e) ? defense.riposte(gameTime) : 1;   // the first hit after a perfect parry
+    if (riposte > 1) {
+      mult *= riposte;
       const p = e.root.position;
       damageNumber(p.x, p.y + e.hitY + 0.9, p.z, 'Riposte', '#fff1c2');
       hitStopUntil = performance.now() + 90;
@@ -2679,27 +2479,8 @@ function start() {
   function damageHero(amount, opt = {}) {
     const now = gameTime;
     if (hero.dead || (hero.dodge && hero.dodge.until > now)) return false;
-    if (opt.height === 'low' && airborne(now)) {
-      avoidLabel('Jumped', 'low');
-      return false;
-    }
-    if (opt.height === 'high' && isDucking(now)) {
-      avoidLabel('Ducked', 'high');
-      return false;
-    }
-    if (opt.height === 'mid') {
-      if (opt.parry && now - stance.blockAt < PARRY.window) {
-        parried(opt.src);
-        return false;
-      }
-      if (isGuarding(now)) {
-        amount *= GUARD.taken;   // a mistimed parry still takes the edge off; only a perfect one takes nothing
-        avoidLabel('Blocked', 'mid');
-        const p = hero.holder.position;
-        burst(p.x + Math.sin(hero.holder.rotation.y) * 0.5, 1.2, p.z + Math.cos(hero.holder.rotation.y) * 0.5, 12, [2.4, 2.0, 1.1],
-          { speed: 3, life: 0.25, size: 0.1, gravity: 4 });
-      }
-    }
+    amount = defense.resolve(amount, opt, now);   // jumped, ducked, parried (0) or blocked (less)
+    if (!amount) return false;
     // enemy damage test (Dan 12/09: mobs felt too easy); Starstruck champions also hit a third harder
     amount *= enemyDamage * (opt.src && opt.src.champion ? 1.3 : 1);
     amount = Math.max(1, Math.round(amount * (1 - stats.reduction)));   // armor
@@ -3056,7 +2837,7 @@ function start() {
     const dodging = hero.dodge && hero.dodge.until > now;
     hero.body.rotation.x = lerp(hero.body.rotation.x, hero.dead ? -1.4 : (dodging ? 0.45 : 0.5 * stance.crouch), Math.min(1, dt * 10));
     hero.body.rotation.z = hero.dead ? 0 : bank + 0.4 * stance.weave;
-    // duck (Z): drop low, knees bent, body pitched forward under the blow and weaving to one side and back;
+    // duck (V): drop low, knees bent, body pitched forward under the blow and weaving to one side and back;
     // a jump tucks the legs
     const air = hero.holder.position.y;
     hero.body.position.y -= 0.42 * stance.crouch;
@@ -3376,23 +3157,32 @@ function start() {
       w.root.visible = false;
     }
   }
+  // picks the boss's next move from data/enemies.js BOSS_ATTACKS
   function startBossAttack(now, d) {
-    const fast = boss.phase === 2 ? 0.75 : 1;
+    const A = BOSS_ATTACKS;
+    const fast = boss.phase === 2 ? BOSS.phase2.windup : 1;
     const g = boss.root.position;
     const hp = hero.holder.position;
-    if (boss.phase === 1 && boss.hp < boss.maxHp * 0.5) {
-      boss.attack = { kind: 'roar', start: now, windup: 1.8, done: false };
-    } else if (d < 6 && Math.random() < 0.6) {
-      boss.attack = { kind: 'cleave', start: now, windup: 1.0 * fast, height: 'low', tele: telegraph('sector', g.x, g.z, boss.root.rotation.y, 6, 0.95, 'low') };
+    if (boss.phase === 1 && boss.hp < boss.maxHp * BOSS.phase2.below) {
+      boss.attack = { kind: 'roar', start: now, windup: A.roar.windup, done: false };
+      return;
+    }
+    const fits = (w) => !w || ((w.maxDist === undefined || d < w.maxDist) && (w.minDist === undefined || d > w.minDist)
+      && (w.phase === undefined || boss.phase === w.phase) && Math.random() < (w.chance ?? 1));
+    const kind = A.order.find(k => fits(A[k].when)) || A.fallback;
+    const m = A[kind];
+    if (kind === 'cleave') {
+      boss.attack = { kind, start: now, windup: m.windup * fast, height: m.height,
+        tele: telegraph('sector', g.x, g.z, boss.root.rotation.y, m.range, m.arc, m.height) };
       showCue(boss, boss.attack);
-    } else if (boss.phase === 2 && d > 6 && Math.random() < 0.55) {
-      boss.attack = { kind: 'volley', start: now, windup: 0.7 };
+    } else if (kind === 'volley') {
+      boss.attack = { kind, start: now, windup: m.windup };
     } else {
       // leap onto where the hero is standing now
-      const tx = THREE.MathUtils.clamp(hp.x, ARENA.x - 9, ARENA.x + 9);
-      const tz = THREE.MathUtils.clamp(hp.z, ARENA.z - 9, ARENA.z + 9);
-      boss.attack = { kind: 'slam', start: now, windup: 1.4 * fast, from: g.clone(), to: new THREE.Vector3(tx, 0, tz),
-        tele: telegraph('circle', tx, tz, 0, 3.2) };
+      const tx = THREE.MathUtils.clamp(hp.x, ARENA.x - m.leapClamp, ARENA.x + m.leapClamp);
+      const tz = THREE.MathUtils.clamp(hp.z, ARENA.z - m.leapClamp, ARENA.z + m.leapClamp);
+      boss.attack = { kind, start: now, windup: m.windup * fast, from: g.clone(), to: new THREE.Vector3(tx, 0, tz),
+        tele: telegraph('circle', tx, tz, 0, m.radius) };
     }
   }
   function bossStrike(a, hp) {
@@ -3408,7 +3198,9 @@ function start() {
       }
       cam.shake = Math.max(cam.shake, 0.35);
       // the cleave is a low sweep: jump it
-      if (d < 6.4 && angleDiff(Math.atan2(hp.x - g.x, hp.z - g.z), boss.root.rotation.y) < 1.0 && damageHero(BOSS.cleave, { height: 'low', src: boss })) {
+      const m = BOSS_ATTACKS.cleave;
+      if (d < m.hitRange && angleDiff(Math.atan2(hp.x - g.x, hp.z - g.z), boss.root.rotation.y) < m.hitArc
+        && damageHero(m.damage, { height: m.height, src: boss })) {
         hitStopUntil = performance.now() + 70;
       }
     } else if (a.kind === 'slam') {
@@ -3417,13 +3209,15 @@ function start() {
       burst(g.x, 0.5, g.z, 25, BLOOD_HEX, { speed: 5, life: 0.5, size: 0.25 });
       flashLight(g.x, 1, g.z, 0xff5a30, 8, 0.4);
       cam.shake = Math.max(cam.shake, 0.6);
-      if (Math.hypot(hp.x - a.to.x, hp.z - a.to.z) < 3.4 && damageHero(BOSS.slam)) hitStopUntil = performance.now() + 80;
+      const m = BOSS_ATTACKS.slam;
+      if (Math.hypot(hp.x - a.to.x, hp.z - a.to.z) < m.hitRadius && damageHero(m.damage, { src: boss })) hitStopUntil = performance.now() + 80;
     } else if (a.kind === 'volley') {
       const base = Math.atan2(hp.x - g.x, hp.z - g.z);
       const from = new THREE.Vector3(g.x + Math.sin(base) * 1.4, 1.4, g.z + Math.cos(base) * 1.4);
-      for (let i = 0; i < 7; i++) {
-        const a2 = base + (i / 6 - 0.5) * 1.4;
-        fireOrb(from, Math.sin(a2), Math.cos(a2), 7, BOSS.orbDamage, 'blood');
+      const m = BOSS_ATTACKS.volley;
+      for (let i = 0; i < m.count; i++) {
+        const a2 = base + (i / (m.count - 1) - 0.5) * m.spread;
+        fireOrb(from, Math.sin(a2), Math.cos(a2), m.speed, m.damage, 'blood');
       }
       flashLight(from.x, 1.5, from.z, 0xff4a30, 5, 0.3);
     } else if (a.kind === 'roar') {
@@ -3521,7 +3315,7 @@ function start() {
           target.rArm = target.lArm = -1.2;
           target.lean = -0.45;
           target.jaw = 1;
-          if (t > 0.3 && !a.done) {
+          if (t > BOSS_ATTACKS.roar.at && !a.done) {
             a.done = true;
             bossStrike(a, hp);
           }
@@ -3531,7 +3325,7 @@ function start() {
           if (a.tele) a.tele.remove();
           g.y = 0;
           boss.attack = null;
-          boss.nextAttack = now + (boss.phase === 2 ? 0.6 : 1.0);
+          boss.nextAttack = now + (boss.phase === 2 ? BOSS.phase2.rest : BOSS.rest);
           if (a.kind === 'cleave') pose.rArm = 0.3;   // the blow follows through
           if (a.kind === 'slam') {
             pose.rArm = 0.2;
@@ -3540,8 +3334,8 @@ function start() {
         }
       } else {
         turnTowards(boss.root, Math.atan2(dx, dz), dt, 5);
-        if (d > 3.6) {
-          const step = Math.min(d - 3.6, BOSS.speed * (boss.phase === 2 ? 1.25 : 1) * dt);
+        if (d > BOSS.keepAway) {
+          const step = Math.min(d - BOSS.keepAway, BOSS.speed * (boss.phase === 2 ? BOSS.phase2.speed : 1) * dt);
           g.x += dx / d * step;
           g.z += dz / d * step;
           walking = true;
@@ -3644,14 +3438,15 @@ function start() {
   const lookTarget = new THREE.Vector3();
   const cineV = new THREE.Vector3();
 
-  function update(dt) {
+  // dt = simulation time this frame, vdt = presentation time (see frame())
+  function update(dt, vdt = dt) {
     gameTime += dt;
     const now = gameTime;
     const hp = hero.holder.position;
     let moving = false;
     updateAim(aiming && skillAim(aiming), now, aiming && cooldowns[aiming] <= now);
-    updateStance(dt, now);
-    updateCues(now);
+    defense.update(dt, now);
+    cues.update(now);
 
     // hero
     if (!hero.dead && !dialog) {
@@ -3720,7 +3515,7 @@ function start() {
       }
     }
     if (!moving) hero.runSpeed = Math.max(0, (hero.runSpeed || 0) - HERO.speed * 8 * dt);   // a quick re-start keeps its momentum
-    animateHero(dt, now, moving);
+    animateHero(vdt, now, moving);
     pushOut(hp, 0.4);
     heroLight.position.set(hp.x + Math.sin(hero.holder.rotation.y) * 0.3, 1.5, hp.z + Math.cos(hero.holder.rotation.y) * 0.3);
 
@@ -3906,13 +3701,14 @@ function start() {
     }
     for (const b of beams) b.rotation.y = Math.atan2(camera.position.x - b.position.x, camera.position.z - b.position.z);
 
-    updateParticles(dt, gameTime);
-    updateFx(dt);
+    // presentation: particles, effect meshes, floating numbers
+    updateParticles(vdt, gameTime);
+    updateFx(vdt);
     spells.update(dt);
     for (let i = numbers.length - 1; i >= 0; i--) {
       const n = numbers[i];
-      n.life -= dt;
-      n.y += dt * 1.2;
+      n.life -= vdt;
+      n.y += vdt * 1.2;
       const s = toScreen(n.x, n.y, n.z);
       n.el.style.left = s.x + 'px';
       n.el.style.top = s.y + 'px';
@@ -4123,9 +3919,15 @@ function start() {
   let slowSeconds = 0;
   function frame() {
     const real = Math.min(clock.getDelta(), 0.05);
-    // hit-stop: freeze for a split second on impact; slow motion: a beat after a perfect parry
-    const dt = performance.now() < hitStopUntil ? 0 : (performance.now() < slowMoUntil ? real * 0.3 : real);
-    update(dt);
+    // Two clocks per frame: the simulation (game state: movement, AI, timers, projectiles) and the presentation
+    // (animation, particles, numbers). Hit-stop freezes for a split second on impact; slow motion is a beat after a
+    // perfect parry. Solo: both apply to everything. Shared world: the simulation never stops; hit-stop only holds
+    // what you see, and there is no slow motion.
+    const stopped = performance.now() < hitStopUntil;
+    const slow = !SHARED_WORLD && performance.now() < slowMoUntil;
+    const viewDt = stopped ? 0 : (slow ? real * 0.3 : real);
+    const simDt = SHARED_WORLD ? real : viewDt;
+    update(simDt, viewDt);
     if (settings.look === 'hd2d') renderHeroSprite();
     updateOcclusion(W(), H());
     if (!quality.post) {
