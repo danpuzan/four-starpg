@@ -1,0 +1,743 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Four-StaRPG 2D Feel</title>
+<style>
+  :root { --bg: #0b0a12; --ink: #e9e4f5; --dim: #9a93b3; --gold: #f1d98a; --panel: rgba(16, 13, 28, 0.86); }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); overflow: hidden;
+    font: 13px/1.45 ui-monospace, Consolas, monospace; }
+  #view { position: absolute; inset: 0; display: block; image-rendering: pixelated; }
+  #help { position: absolute; left: 12px; top: 10px; background: var(--panel); padding: 8px 11px; border-radius: 6px;
+    pointer-events: none; max-width: 330px; }
+  #help b { color: var(--gold); font-weight: normal; }
+  #help .row { white-space: nowrap; }
+  #score { position: absolute; right: 12px; top: 10px; background: var(--panel); padding: 6px 10px; border-radius: 6px; }
+  #tune { position: absolute; right: 12px; bottom: 12px; background: var(--panel); padding: 8px 11px; border-radius: 6px;
+    width: 250px; display: none; }
+  #tune label { display: flex; justify-content: space-between; gap: 8px; align-items: center; margin: 3px 0; }
+  #tune input[type=range] { width: 120px; }
+  #tune .v { width: 38px; text-align: right; color: var(--gold); }
+  .off { color: #ff8a6a; }
+  .on { color: #9be89b; }
+  @media (max-width: 700px) { #help { font-size: 11px; max-width: 220px; } }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="help">
+  <div class="row"><b>WASD</b> / arrows move</div>
+  <div class="row"><b>Space</b> jump (hold = higher)</div>
+  <div class="row"><b>Shift</b> roll (invulnerable)</div>
+  <div class="row"><b>V</b> duck (hold) &middot; tap while moving = weave</div>
+  <div class="row"><b>J</b> / click swing (3-hit combo)</div>
+  <div class="row"><b>G</b> juice <span id="juiceState" class="on">ON</span> &middot; <b>T</b> sparring <span id="sparState" class="on">ON</span> &middot; <b>H</b> tuning</div>
+</div>
+<div id="score">dodged <span id="dodged">0</span> &middot; hit <span id="hits">0</span></div>
+<div id="tune">
+  <label>run speed <input id="tSpeed" type="range" min="50" max="160" step="1"><span class="v" id="vSpeed"></span></label>
+  <label>accel time <input id="tAccel" type="range" min="0" max="0.3" step="0.01"><span class="v" id="vAccel"></span></label>
+  <label>jump height <input id="tJump" type="range" min="8" max="40" step="1"><span class="v" id="vJump"></span></label>
+  <label>fall weight <input id="tFall" type="range" min="1" max="3" step="0.05"><span class="v" id="vFall"></span></label>
+  <label>roll distance <input id="tRoll" type="range" min="20" max="90" step="1"><span class="v" id="vRoll"></span></label>
+</div>
+<script type="module">
+import { drawPixelHero } from '../proto3d-real/pixelhero.js';
+// Four-StaRPG 2D feel test (Claude's build for Dan's 12/10 question: how snappy can a pixel hero feel?).
+// Plain canvas, no engine. The world draws into a 320x180 pixel buffer that is scaled up by a whole number,
+// so every pixel stays crisp; the camera itself scrolls in sub-pixel steps (the buffer is one pixel larger
+// and shifted when blitted), which is what keeps slow scrolling from stuttering.
+// "Juice" (G) switches off every feel layer at once so the difference can be felt side by side.
+
+const W = 320, H = 180;                 // the game's own pixel resolution
+const WORLD = { w: 900, h: 560 };
+
+const TUNE = {
+  speed: 96,          // px/s at full run (hero is 22 px tall, so ~4.4 body lengths a second)
+  accel: 0.07,        // seconds from standstill to full speed
+  decel: 0.06,        // seconds from full speed to stop
+  jump: 22,           // apex height in px with Space held
+  fall: 1.8,          // gravity multiplier on the way down (falls faster than it rises = weighty, not floaty)
+  roll: 52,           // px covered by a roll
+};
+
+// ---------- palette (twilight, matching the 3D build's colours) ----------
+const P = {
+  ink: '#16111f', skin: '#f0c49a', skinD: '#c98f6b', hair: '#3b2850', hairL: '#5a3f78',
+  cloak: '#2f4486', cloakL: '#4b6cc4', cloakD: '#1f2b5a', gold: '#e8c15a', pants: '#3a3049', boot: '#231a2c',
+  steel: '#dfe6f3', steelD: '#8e9ab3', white: '#fff7e6',
+  grass: ['#26402e', '#2b4833', '#305038', '#1f3626'], grassTip: '#4f7d4a', dirt: ['#4a3a32', '#54423a', '#3f312b'],
+  stone: '#6b6880', stoneL: '#8d8aa3', stoneD: '#46435a', low: '#ff7a4a', high: '#b48cff', wood: '#7a5636', woodD: '#4e3523',
+  flower: ['#f1d98a', '#e98bb0', '#9fd0ff', '#ffffff'],
+};
+
+// ---------- canvas ----------
+const view = document.getElementById('view');
+const vctx = view.getContext('2d');
+const buf = document.createElement('canvas');
+buf.width = W + 2; buf.height = H + 2;
+const g = buf.getContext('2d');
+let S = 4;
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  S = Math.max(1, Math.floor(Math.min(innerWidth * dpr / W, innerHeight * dpr / H)));
+  view.width = Math.floor(innerWidth * dpr); view.height = Math.floor(innerHeight * dpr);
+  view.style.width = innerWidth + 'px'; view.style.height = innerHeight + 'px';
+  vctx.imageSmoothingEnabled = false;
+}
+addEventListener('resize', resize); resize();
+
+function rect(x, y, w, h, c) { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), w, h); }
+
+// ---------- seeded noise for the ground ----------
+let seed = 7;
+function rnd() { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; }
+
+// ---------- ground: drawn once into a world-sized canvas ----------
+const ground = document.createElement('canvas');
+ground.width = WORLD.w; ground.height = WORLD.h;
+(function paintGround() {
+  const c = ground.getContext('2d');
+  const img = c.createImageData(WORLD.w, WORLD.h);
+  const hex = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+  const grass = P.grass.map(hex), dirt = P.dirt.map(hex);
+  const pathY = x => 300 + Math.sin(x / 90) * 40 + Math.sin(x / 37) * 9;
+  for (let y = 0; y < WORLD.h; y++) for (let x = 0; x < WORLD.w; x++) {
+    const n = Math.sin(x * 0.11 + Math.sin(y * 0.07) * 2) + Math.sin(y * 0.13 + Math.cos(x * 0.05) * 2);
+    const r = rnd();
+    const d = Math.abs(y - pathY(x));
+    let col;
+    if (d < 12 + Math.sin(x * 0.3) * 2 + (r < 0.1 ? 1 : 0)) col = dirt[n > 0.6 ? 1 : n < -0.8 ? 2 : r < 0.08 ? 2 : 0];
+    else col = grass[n > 1.1 ? 2 : n < -1 ? 3 : r < 0.12 ? 1 : 0];
+    const i = (y * WORLD.w + x) * 4;
+    img.data[i] = col[0]; img.data[i + 1] = col[1]; img.data[i + 2] = col[2]; img.data[i + 3] = 255;
+  }
+  c.putImageData(img, 0, 0);
+  // pebbles on the path, tiny grass flecks everywhere
+  for (let k = 0; k < 2600; k++) {
+    const x = Math.floor(rnd() * WORLD.w), y = Math.floor(rnd() * WORLD.h);
+    if (Math.abs(y - pathY(x)) < 11) { c.fillStyle = rnd() < 0.5 ? P.stoneD : P.stone; c.fillRect(x, y, rnd() < 0.3 ? 2 : 1, 1); }
+    else { c.fillStyle = P.grassTip; c.fillRect(x, y, 1, 1); c.fillRect(x + 1, y - 1, 1, 1); }
+  }
+})();
+
+// ---------- props ----------
+const rocks = [];
+const tufts = [];     // grass tufts that bend away from the hero and spring back
+for (let k = 0; k < 14; k++) {
+  const x = 40 + rnd() * (WORLD.w - 80), y = 40 + rnd() * (WORLD.h - 80);
+  if (Math.hypot(x - 450, y - 280) < 90) continue;
+  rocks.push({ x, y, r: 6 + Math.floor(rnd() * 5) });
+}
+for (let k = 0; k < 420; k++) {
+  const x = rnd() * WORLD.w, y = rnd() * WORLD.h;
+  const flower = rnd() < 0.22 ? P.flower[Math.floor(rnd() * 4)] : null;
+  tufts.push({ x, y, h: 3 + Math.floor(rnd() * 3), bend: 0, vel: 0, flower, phase: rnd() * 6 });
+}
+const dummy = { x: 520, y: 250, hp: 0, flash: 0, wob: 0, wobV: 0, kx: 0, hits: 0 };
+const launcher = { x: 300, y: 380, cd: 1.5, warn: 0, next: 'low', flash: 0 };
+
+// ---------- hero ----------
+const hero = {
+  x: 450, y: 290, vx: 0, vy: 0, z: 0, vz: 0,
+  face: 'down', flip: false, dirX: 0, dirY: 1,
+  stride: 0,                 // distance walked, drives the run cycle (feet never slide)
+  squash: 0, squashV: 0,     // spring: + = squashed, - = stretched
+  crouch: 0,                 // 0..1
+  roll: null, weave: null, swing: null, combo: 0, comboUntil: 0,
+  jumpHeld: false, jumpCut: false, airborne: false, landT: 9,
+  hurt: 0, kbx: 0, kby: 0, inv: 0,
+};
+
+// ---------- input ----------
+const keys = new Set();
+const pressed = new Map();   // key -> time pressed (input buffer)
+let now = 0;
+const BUFFER = 0.13;
+const KEY = { jump: ' ', roll: 'shift', duck: 'v', swing: 'j' };
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if ([' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'tab'].includes(k)) e.preventDefault();
+  audio.wake();
+  if (e.repeat) return;
+  keys.add(k); pressed.set(k, now);
+  if (k === 'g') { juice = !juice; label('juiceState', juice); }
+  if (k === 't') { spar = !spar; label('sparState', spar); }
+  if (k === 'h') { const t = document.getElementById('tune'); t.style.display = t.style.display === 'block' ? 'none' : 'block'; }
+});
+addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
+addEventListener('mousedown', () => { audio.wake(); pressed.set('j', now); });
+addEventListener('blur', () => keys.clear());
+function take(k) {   // a press still inside the buffer window counts once
+  const t = pressed.get(k);
+  if (t !== undefined && now - t <= BUFFER) { pressed.delete(k); return true; }
+  return false;
+}
+const held = (...ks) => ks.some(k => keys.has(k));
+function label(id, on) { const el = document.getElementById(id); el.textContent = on ? 'ON' : 'OFF'; el.className = on ? 'on' : 'off'; }
+
+let juice = true, spar = true;
+
+// ---------- tuning panel ----------
+[['tSpeed', 'speed', 'vSpeed', 0], ['tAccel', 'accel', 'vAccel', 2], ['tJump', 'jump', 'vJump', 0],
+ ['tFall', 'fall', 'vFall', 2], ['tRoll', 'roll', 'vRoll', 0]].forEach(([id, key, vid, dp]) => {
+  const el = document.getElementById(id), v = document.getElementById(vid);
+  el.value = TUNE[key]; v.textContent = (+TUNE[key]).toFixed(dp);
+  el.addEventListener('input', () => { TUNE[key] = +el.value; v.textContent = (+el.value).toFixed(dp); });
+});
+
+// ---------- sound: tiny synthesized blips (sound is half of game feel) ----------
+const audio = (() => {
+  let ac = null, master = null, noiseBuf = null;
+  function wake() {
+    if (ac) { if (ac.state === 'suspended') ac.resume(); return; }
+    ac = new (window.AudioContext || window.webkitAudioContext)();
+    master = ac.createGain(); master.gain.value = 0.35; master.connect(ac.destination);
+    noiseBuf = ac.createBuffer(1, ac.sampleRate * 0.5, ac.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  function noise({ dur = 0.08, freq = 1200, q = 1, vol = 0.5, type = 'bandpass', sweep = 1 }) {
+    if (!ac) return;
+    const t = ac.currentTime, s = ac.createBufferSource(), f = ac.createBiquadFilter(), gn = ac.createGain();
+    s.buffer = noiseBuf; f.type = type; f.Q.value = q;
+    f.frequency.setValueAtTime(freq, t); f.frequency.exponentialRampToValueAtTime(Math.max(40, freq * sweep), t + dur);
+    gn.gain.setValueAtTime(vol, t); gn.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    s.connect(f); f.connect(gn); gn.connect(master); s.start(t); s.stop(t + dur + 0.02);
+  }
+  function tone({ dur = 0.1, f0 = 400, f1 = 200, vol = 0.3, type = 'square' }) {
+    if (!ac) return;
+    const t = ac.currentTime, o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    gn.gain.setValueAtTime(vol, t); gn.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(gn); gn.connect(master); o.start(t); o.stop(t + dur + 0.02);
+  }
+  const vary = (v, a = 0.12) => v * (1 + (Math.random() * 2 - 1) * a);   // no two steps sound identical
+  return {
+    wake,
+    step: () => noise({ dur: 0.045, freq: vary(1700), q: 2, vol: 0.18 }),
+    jump: () => { noise({ dur: 0.12, freq: 900, sweep: 2.4, q: 1.5, vol: 0.25 }); tone({ dur: 0.09, f0: 300, f1: 520, vol: 0.06 }); },
+    land: () => { noise({ dur: 0.1, freq: 500, sweep: 0.5, q: 1, vol: 0.4 }); tone({ dur: 0.08, f0: 140, f1: 60, vol: 0.18, type: 'sine' }); },
+    roll: () => noise({ dur: 0.22, freq: vary(700), sweep: 0.6, q: 0.8, vol: 0.32 }),
+    weave: () => noise({ dur: 0.13, freq: 2200, sweep: 0.5, q: 3, vol: 0.2 }),
+    duck: () => noise({ dur: 0.06, freq: 900, q: 2, vol: 0.15 }),
+    swing: n => { noise({ dur: 0.11, freq: vary(2600 + n * 400), sweep: 0.35, q: 2.5, vol: 0.32 }); },
+    hit: () => { tone({ dur: 0.12, f0: 180, f1: 50, vol: 0.4, type: 'triangle' }); noise({ dur: 0.07, freq: 3000, sweep: 0.4, vol: 0.4 }); },
+    hurt: () => { tone({ dur: 0.18, f0: 420, f1: 120, vol: 0.2 }); noise({ dur: 0.12, freq: 600, vol: 0.35 }); },
+    dodge: () => tone({ dur: 0.09, f0: 900, f1: 1400, vol: 0.07, type: 'sine' }),
+    fire: kind => tone({ dur: 0.1, f0: kind === 'low' ? 160 : 700, f1: kind === 'low' ? 90 : 300, vol: 0.12, type: 'triangle' }),
+    skid: () => noise({ dur: 0.09, freq: 2600, sweep: 0.6, q: 1.2, vol: 0.14 }),
+  };
+})();
+
+// ---------- particles, ghosts, numbers ----------
+const parts = [];
+const ghosts = [];
+const numbers = [];
+function dust(x, y, n, spread = 1, up = 1) {
+  if (!juice) return;
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2, s = (10 + Math.random() * 30) * spread;
+    parts.push({ x: x + Math.cos(a) * 3, y, z: 1, vx: Math.cos(a) * s, vy: Math.sin(a) * s * 0.5, vz: (8 + Math.random() * 14) * up,
+      life: 0.3 + Math.random() * 0.25, t: 0, c: Math.random() < 0.5 ? '#8a7a6a' : '#a89b8a', size: Math.random() < 0.4 ? 2 : 1, grav: 30 });
+  }
+}
+function sparks(x, y, z, n, colors) {
+  if (!juice) return;
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2, s = 40 + Math.random() * 80;
+    parts.push({ x, y, z, vx: Math.cos(a) * s, vy: Math.sin(a) * s * 0.6, vz: 20 + Math.random() * 50,
+      life: 0.18 + Math.random() * 0.2, t: 0, c: colors[i % colors.length], size: 1, grav: 160 });
+  }
+}
+
+// ---------- feel helpers: hit-stop and screen shake ----------
+let stop = 0;           // hit-stop seconds left (the sim freezes, rendering continues)
+let trauma = 0;         // screen shake, squared for falloff
+function hitStop(s) { if (juice) stop = Math.max(stop, s); }
+function shake(a) { if (juice) trauma = Math.min(1, trauma + a); }
+function kickSquash(v) { if (juice) hero.squashV += v * 25; }   // v ~ pixel rows of squash at the peak
+
+// ---------- collisions ----------
+function pushOut(o, r) {
+  for (const k of rocks) {
+    const dx = o.x - k.x, dy = o.y - k.y, d = Math.hypot(dx, dy), m = r + k.r;
+    if (d < m && d > 0.001) { o.x = k.x + dx / d * m; o.y = k.y + dy / d * m; }
+  }
+  o.x = Math.max(8, Math.min(WORLD.w - 8, o.x));
+  o.y = Math.max(14, Math.min(WORLD.h - 6, o.y));
+}
+
+// ---------- hero update ----------
+function moveInput() {
+  let x = 0, y = 0;
+  if (held('a', 'arrowleft')) x -= 1;
+  if (held('d', 'arrowright')) x += 1;
+  if (held('w', 'arrowup')) y -= 1;
+  if (held('s', 'arrowdown')) y += 1;
+  const l = Math.hypot(x, y);
+  return l ? { x: x / l, y: y / l } : { x: 0, y: 0 };
+}
+
+function setFacing(dx, dy) {
+  if (Math.abs(dx) > Math.abs(dy) * 0.9) { hero.face = 'side'; hero.flip = dx < 0; }
+  else hero.face = dy < 0 ? 'up' : 'down';
+  hero.dirX = dx; hero.dirY = dy;
+}
+
+function updateHero(dt) {
+  const h = hero;
+  const inp = moveInput();
+  const moving = inp.x || inp.y;
+  const grounded = h.z <= 0 && h.vz <= 0;
+
+  // --- roll (Shift): fast, invulnerable, cancels a swing's recovery; buffered so an early press still counts
+  if (!h.roll && grounded && !h.weave && (!h.swing || h.swing.t > 0.12) && take(KEY.roll)) {
+    const dx = moving ? inp.x : h.dirX, dy = moving ? inp.y : h.dirY;
+    const l = Math.hypot(dx, dy) || 1;
+    h.roll = { t: 0, dur: 0.34, dx: dx / l, dy: dy / l };
+    h.swing = null; h.crouch = 0;
+    setFacing(dx, dy);
+    audio.roll(); dust(h.x, h.y, 6, 1.2); kickSquash(-3);
+  }
+
+  // --- weave (V tap while moving): a quick low slip that ducks under high attacks and keeps momentum
+  const duckHeld = held(KEY.duck);
+  if (!h.roll && !h.weave && grounded && moving && pressed.has(KEY.duck) && now - pressed.get(KEY.duck) < 0.02) {
+    pressed.delete(KEY.duck);
+    h.weave = { t: 0, dur: 0.26, dx: inp.x, dy: inp.y };
+    audio.weave(); dust(h.x, h.y, 3, 0.6);
+  }
+
+  // --- jump (Space): instant takeoff, variable height, heavier fall, buffered landing jump
+  if (grounded && !h.roll && take(KEY.jump)) {
+    const g0 = 2 * TUNE.jump / (0.26 * 0.26);       // gravity so the apex comes 0.26 s after takeoff
+    h.grav = juice ? g0 : 2 * TUNE.jump / (0.3 * 0.3);
+    h.vz = Math.sqrt(2 * h.grav * TUNE.jump);
+    h.jumpHeld = true; h.airborne = true; h.swing = null; h.weave = null;
+    audio.jump(); dust(h.x, h.y, 4, 0.7); kickSquash(-4);
+  }
+  if (h.airborne) {
+    if (!held(KEY.jump)) h.jumpHeld = false;
+    let gr = h.grav;
+    if (juice) {
+      if (h.vz < 0) gr *= TUNE.fall;                              // falls faster than it rises
+      else if (!h.jumpHeld) gr *= 2.6;                            // let go early = short hop
+      if (Math.abs(h.vz) < 30) gr *= 0.55;                        // a short hang at the top
+    }
+    h.vz -= gr * dt;
+    h.z += h.vz * dt;
+    if (h.z <= 0) {
+      h.z = 0; h.vz = 0; h.airborne = false; h.landT = 0;
+      audio.land(); dust(h.x, h.y, 7, 1); kickSquash(5);
+      if (juice) shake(0.06);
+    }
+  }
+
+  // --- crouch (V held)
+  const wantCrouch = duckHeld && grounded && !h.roll;
+  if (wantCrouch && h.crouch === 0) audio.duck();
+  h.crouch = juice ? Math.max(0, Math.min(1, h.crouch + (wantCrouch ? 1 : -1) * dt / 0.06)) : (wantCrouch ? 1 : 0);
+
+  // --- swing (J / click): three-hit combo, each with a small lunge; the next press is buffered
+  if (!h.roll && !h.weave && h.z < 4) {
+    const ready = !h.swing || h.swing.t > h.swing.dur * 0.55;
+    if (ready && take(KEY.swing)) {
+      if (moving) setFacing(inp.x, inp.y);
+      const n = now < h.comboUntil ? (h.combo + 1) % 3 : 0;
+      h.combo = n;
+      h.swing = { t: 0, dur: [0.26, 0.26, 0.38][n], n, hit: false };
+      h.comboUntil = now + 0.55;
+      const lunge = juice ? [55, 55, 95][n] : 0;
+      h.vx += h.dirX * lunge; h.vy += h.dirY * lunge;
+      audio.swing(n);
+    }
+  }
+
+  // --- velocity
+  let speed = TUNE.speed;
+  if (h.crouch > 0.5) speed *= 0.45;
+  if (h.swing) speed *= 0.25;
+  const air = h.airborne ? 0.85 : 1;
+  if (h.roll) {
+    const r = h.roll; r.t += dt;
+    const u = r.t / r.dur;
+    const rs = TUNE.roll / r.dur * 2 * (1 - u);                  // fast start, eases out
+    h.vx = r.dx * rs; h.vy = r.dy * rs;
+    h.inv = u > 0.05 && u < 0.8 ? 1 : 0;
+    if (juice && Math.floor(r.t * 40) !== Math.floor((r.t - dt) * 40)) ghosts.push({ x: h.x, y: h.y, z: h.z, t: 0, snap: snapshot() });
+    if (r.t >= r.dur) { h.roll = null; h.inv = 0; kickSquash(3); dust(h.x, h.y, 3, 0.6); }
+  } else if (h.weave) {
+    const w = h.weave; w.t += dt;
+    const u = w.t / w.dur;
+    const ws = speed * (1.7 - u);
+    h.vx = w.dx * ws; h.vy = w.dy * ws;
+    if (juice && Math.floor(w.t * 50) !== Math.floor((w.t - dt) * 50)) ghosts.push({ x: h.x, y: h.y, z: 0, t: 0, snap: snapshot() });
+    if (w.t >= w.dur) h.weave = null;
+  } else {
+    const tx = inp.x * speed, ty = inp.y * speed;
+    if (!juice) { h.vx = tx; h.vy = ty; }   // no juice: instant, linear, lifeless
+    else {
+      // fast accel, faster stop, and a turn-around boost so reversing never feels muddy
+      const reversing = moving && (h.vx * tx + h.vy * ty) < 0;
+      const rate = (moving ? TUNE.speed / Math.max(0.001, TUNE.accel) * (reversing ? 2.2 : 1) : TUNE.speed / Math.max(0.001, TUNE.decel)) * air;
+      const dx = tx - h.vx, dy = ty - h.vy, d = Math.hypot(dx, dy), m = rate * dt;
+      if (d <= m) { h.vx = tx; h.vy = ty; } else { h.vx += dx / d * m; h.vy += dy / d * m; }
+      if (reversing && Math.hypot(h.vx, h.vy) > speed * 0.6 && grounded && !h.skidAt || (reversing && now - (h.skidAt || 0) > 0.25 && grounded && Math.hypot(h.vx, h.vy) > speed * 0.6)) {
+        h.skidAt = now; dust(h.x, h.y, 4, 0.8); audio.skid(); kickSquash(2);
+      }
+    }
+    if (moving && !h.swing) setFacing(inp.x, inp.y);
+  }
+
+  // knockback from getting hit
+  if (h.hurt > 0) { h.hurt -= dt; h.vx += h.kbx; h.vy += h.kby; h.kbx *= 0.8; h.kby *= 0.8; }
+
+  const px = h.x, py = h.y;
+  h.x += h.vx * dt; h.y += h.vy * dt;
+  pushOut(h, 4);
+  const moved = Math.hypot(h.x - px, h.y - py);
+
+  // the run cycle advances with distance, not time, so feet plant where they land
+  const before = h.stride;
+  h.stride += moved;
+  if (grounded && !h.roll && moved > 0.01) {
+    const stepLen = 11;
+    if (Math.floor(before / stepLen) !== Math.floor(h.stride / stepLen)) {
+      audio.step();
+      if (juice && Math.hypot(h.vx, h.vy) > TUNE.speed * 0.7) dust(h.x - h.vx * 0.02, h.y, 1, 0.4, 0.6);
+    }
+  }
+  if (!juice) h.stride = now * 70 * (moving ? 1 : 0);   // no juice: fixed-rate animation that slides
+
+  // squash spring (pixel squash: rows are removed or added, never scaled)
+  if (juice) {
+    h.squashV += (-h.squash * 420 - h.squashV * 22) * dt;
+    h.squash += h.squashV * dt;
+  } else { h.squash = 0; h.squashV = 0; }
+  h.landT += dt;
+
+  // the swing's hit lands on its 3rd frame
+  if (h.swing) {
+    const s = h.swing; s.t += dt;
+    if (!s.hit && s.t > 0.06) { s.hit = true; swingHit(s.n); }
+    if (s.t >= s.dur) h.swing = null;
+  }
+  if (h.inv > 0 && !h.roll) h.inv = Math.max(0, h.inv - dt);
+}
+
+function swingHit(n) {
+  const h = hero;
+  const reach = n === 2 ? 22 : 17;
+  const cx = h.x + h.dirX * 11, cy = h.y + h.dirY * 8;
+  if (Math.hypot(dummy.x - cx, dummy.y - cy) < reach) {
+    const heavy = n === 2;
+    audio.hit();
+    hitStop(heavy ? 0.11 : 0.06);
+    shake(heavy ? 0.28 : 0.13);
+    dummy.flash = 0.09;
+    dummy.wobV += (heavy ? 9 : 5) * (h.dirX >= 0 ? 1 : -1) * (juice ? 1 : 0.2);
+    dummy.kx = juice ? h.dirX * (heavy ? 4 : 2) : 0;
+    sparks(dummy.x, dummy.y, 12, heavy ? 14 : 8, [P.white, P.gold, '#ffb35a']);
+    numbers.push({ x: dummy.x + (Math.random() * 8 - 4), y: dummy.y - 26, t: 0, v: heavy ? 38 : 12 + Math.floor(Math.random() * 6), big: heavy });
+    dummy.hits++;
+  }
+}
+
+// a frozen copy of the pose for afterimages
+function snapshot() {
+  const h = hero;
+  return { face: h.face, flip: h.flip, stride: h.stride, crouch: h.crouch, roll: h.roll && { ...h.roll }, weave: !!h.weave, squash: h.squash, z: h.z, airborne: h.airborne };
+}
+
+// ---------- sparring launcher: low rocks (jump) and high bolts (duck), in Dan's height colours ----------
+const shots = [];
+let dodged = 0, hits = 0;
+function updateLauncher(dt) {
+  launcher.flash = Math.max(0, launcher.flash - dt);
+  if (!spar) return;
+  const d = Math.hypot(hero.x - launcher.x, hero.y - launcher.y);
+  if (d > 150) { launcher.cd = Math.max(launcher.cd, 0.8); launcher.warn = 0; return; }
+  launcher.cd -= dt;
+  if (launcher.cd < 0.5 && !launcher.warn) launcher.warn = 1;
+  if (launcher.cd <= 0) {
+    const kind = launcher.next;
+    const dx = hero.x - launcher.x, dy = hero.y - launcher.y, l = Math.hypot(dx, dy) || 1;
+    const sp = kind === 'low' ? 105 : 150;
+    shots.push({ kind, x: launcher.x + dx / l * 8, y: launcher.y + dy / l * 5, vx: dx / l * sp, vy: dy / l * sp, t: 0, spin: 0, done: false });
+    audio.fire(kind);
+    launcher.flash = 0.12; launcher.warn = 0;
+    launcher.next = Math.random() < 0.5 ? 'low' : 'high';
+    launcher.cd = 1.1 + Math.random() * 0.6;
+  }
+}
+function updateShots(dt) {
+  for (const s of shots) {
+    s.t += dt; s.x += s.vx * dt; s.y += s.vy * dt; s.spin += dt * 18;
+    const near = Math.hypot(s.x - hero.x, s.y - hero.y) < 7;
+    if (near && !s.done) {
+      const h = hero;
+      const ducked = h.crouch > 0.6 || !!h.weave;
+      const avoided = h.inv > 0 || (s.kind === 'low' ? h.z > 5 : ducked && h.z < 3);
+      if (!avoided) {
+        s.done = 'hit'; hits++;
+        audio.hurt(); hitStop(0.08); shake(0.35);
+        h.hurt = 0.18; h.kbx = s.vx * 0.5; h.kby = s.vy * 0.5; h.flash = 0.25;
+        h.swing = null; kickSquash(4);
+        sparks(h.x, h.y, 10, 8, [s.kind === 'low' ? P.low : P.high, P.white]);
+      } else s.passing = true;
+    }
+    if (!near && s.passing && !s.done) {
+      s.done = 'dodged'; dodged++; audio.dodge();
+      sparks(hero.x, hero.y, 16, 5, [P.gold, P.white]);
+      numbers.push({ x: hero.x, y: hero.y - 28, t: 0, text: 'NICE' });
+    }
+    if (s.t > 2.2) s.dead = true;
+    if (s.kind === 'low') for (const k of rocks) if (Math.hypot(s.x - k.x, s.y - k.y) < k.r) { s.dead = true; dust(s.x, s.y, 4); }
+  }
+  for (let i = shots.length - 1; i >= 0; i--) if (shots[i].dead) shots.splice(i, 1);
+  document.getElementById('dodged').textContent = dodged;
+  document.getElementById('hits').textContent = hits;
+}
+
+// ---------- world update ----------
+function updateWorld(dt) {
+  // tufts bend away from the hero's feet and spring back with a wobble
+  for (const t of tufts) {
+    const dx = t.x - hero.x, dy = t.y - hero.y;
+    let push = 0;
+    if (Math.abs(dx) < 10 && Math.abs(dy) < 6 && hero.z < 4) push = (dx >= 0 ? 1 : -1) * (1 - Math.abs(dx) / 10) * 3;
+    if (juice) {
+      t.vel += ((push - t.bend) * 160 - t.vel * 9) * dt;
+      t.bend += t.vel * dt;
+    } else t.bend = 0;
+  }
+  dummy.flash = Math.max(0, dummy.flash - dt);
+  dummy.wobV += (-dummy.wob * 120 - dummy.wobV * 7) * dt;
+  dummy.wob += dummy.wobV * dt;
+  dummy.kx *= Math.pow(0.002, dt);
+  for (const p of parts) {
+    p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vz -= p.grav * dt; p.z += p.vz * dt;
+    if (p.z < 0) { p.z = 0; p.vz *= -0.3; p.vx *= 0.6; p.vy *= 0.6; }
+    p.vx *= Math.pow(0.05, dt); p.vy *= Math.pow(0.05, dt);
+  }
+  for (let i = parts.length - 1; i >= 0; i--) if (parts[i].t > parts[i].life) parts.splice(i, 1);
+  for (const gh of ghosts) gh.t += dt;
+  for (let i = ghosts.length - 1; i >= 0; i--) if (ghosts[i].t > 0.18) ghosts.splice(i, 1);
+  for (const n of numbers) n.t += dt;
+  for (let i = numbers.length - 1; i >= 0; i--) if (numbers[i].t > 0.7) numbers.splice(i, 1);
+  if (hero.flash) hero.flash = Math.max(0, hero.flash - dt);
+}
+
+// ---------- camera ----------
+const cam = { x: hero.x - W / 2, y: hero.y - H / 2, lx: 0, ly: 0 };
+function updateCamera(dt) {
+  // look a little ahead of where you're running, so you see what's coming
+  const ahead = juice ? 26 : 0;
+  const sp = Math.hypot(hero.vx, hero.vy) / TUNE.speed;
+  cam.lx += ((hero.dirX * ahead * Math.min(1, sp)) - cam.lx) * Math.min(1, dt * 3);
+  cam.ly += ((hero.dirY * ahead * 0.6 * Math.min(1, sp)) - cam.ly) * Math.min(1, dt * 3);
+  const tx = hero.x + cam.lx - W / 2, ty = hero.y - 10 + cam.ly - H / 2;
+  const k = juice ? Math.min(1, dt * 9) : 1;
+  cam.x += (tx - cam.x) * k; cam.y += (ty - cam.y) * k;
+  cam.x = Math.max(0, Math.min(WORLD.w - W, cam.x));
+  cam.y = Math.max(0, Math.min(WORLD.h - H, cam.y));
+}
+
+// ---------- the hero itself is drawn by the shared module (proto3d-real/pixelhero.js) ----------
+function drawHero(x, y, s, opts = {}) { drawPixelHero(g, x, y, s, opts); }
+
+function drawSword(x, y) {
+  const h = hero, s = h.swing;
+  if (!s || h.roll) return;
+  // the blade sweeps through an arc; frames 1-2 draw a smear, the classic pixel-art swing
+  const u = Math.min(1, s.t / 0.1);
+  const base = Math.atan2(h.dirY, h.dirX);
+  const sweep = s.n === 1 ? -1 : 1;
+  const a0 = base - 1.4 * sweep, a1 = base + 1.2 * sweep;
+  const a = a0 + (a1 - a0) * (juice ? 1 - Math.pow(1 - u, 3) : u);
+  const cx = Math.round(x), cy = Math.round(y - 8 - hero.z);
+  const len = s.n === 2 ? 17 : 14;
+  if (juice && s.t < 0.14) {
+    const fade = 1 - s.t / 0.14;
+    g.globalAlpha = 0.9 * fade;
+    for (let i = 0; i <= 14; i++) {
+      const aa = a0 + (a - a0) * (i / 14);
+      for (let r = len - 6; r <= len + 1; r++) {
+        if (r < len - 4 + Math.round(4 * i / 14) - 2) continue;
+        rect(cx + Math.cos(aa) * r, cy + Math.sin(aa) * r * 0.75, 1, 1, r > len - 1 ? P.white : (s.n === 2 ? P.gold : '#cfe0ff'));
+      }
+    }
+    g.globalAlpha = 1;
+  }
+  for (let r = 4; r <= len; r++) rect(cx + Math.cos(a) * r, cy + Math.sin(a) * r * 0.75, r < 6 ? 2 : 1, r < 6 ? 2 : 1, r < 6 ? P.gold : (r === len ? P.white : P.steel));
+}
+
+function shadow(x, y, z, w) {
+  const s = Math.max(0.5, 1 - z / 50);
+  const ww = Math.round(w * s), hh = Math.max(2, Math.round(3 * s));
+  g.globalAlpha = 0.35;
+  rect(x - ww / 2, y - hh / 2, ww, hh, '#000');
+  rect(x - ww / 2 + 1, y - hh / 2 - 1, ww - 2, hh + 2, '#000');
+  g.globalAlpha = 1;
+}
+
+// tiny 3x5 pixel font for damage numbers
+const GLYPH = {
+  '0': [7, 5, 5, 5, 7], '1': [2, 6, 2, 2, 7], '2': [7, 1, 7, 4, 7], '3': [7, 1, 7, 1, 7], '4': [5, 5, 7, 1, 1], '5': [7, 4, 7, 1, 7],
+  '6': [7, 4, 7, 5, 7], '7': [7, 1, 1, 2, 2], '8': [7, 5, 7, 5, 7], '9': [7, 5, 7, 1, 7],
+  N: [5, 7, 7, 5, 5], I: [7, 2, 2, 2, 7], C: [7, 4, 4, 4, 7], E: [7, 4, 6, 4, 7],
+};
+function text(str, x, y, c) {
+  let cx = Math.round(x - str.length * 2);
+  for (const ch of str) {
+    const gl = GLYPH[ch];
+    if (gl) for (let r = 0; r < 5; r++) for (let b = 0; b < 3; b++) if (gl[r] & (4 >> b)) {
+      rect(cx + b, y + r + 1, 1, 1, P.ink); rect(cx + b + 1, y + r, 1, 1, P.ink);
+      rect(cx + b, y + r, 1, 1, c);
+    }
+    cx += 4;
+  }
+}
+
+// ---------- render ----------
+function render() {
+  // shake: whole-pixel offsets, trauma squared so small bumps stay subtle
+  const sh = trauma * trauma;
+  const ox = juice ? Math.round((Math.random() * 2 - 1) * 4 * sh) : 0;
+  const oy = juice ? Math.round((Math.random() * 2 - 1) * 3 * sh) : 0;
+  const cx = cam.x + ox, cy = cam.y + oy;
+  const ix = Math.floor(cx), iy = Math.floor(cy);
+  const fx = juice ? cx - ix : 0, fy = juice ? cy - iy : 0;
+
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.fillStyle = '#000'; g.fillRect(0, 0, W + 2, H + 2);
+  g.drawImage(ground, ix, iy, W + 2, H + 2, 0, 0, W + 2, H + 2);
+  g.setTransform(1, 0, 0, 1, -ix, -iy);
+
+  // draw list sorted by feet y
+  const list = [];
+  const onScreen = (x, y) => x > ix - 30 && x < ix + W + 30 && y > iy - 10 && y < iy + H + 40;
+  for (const t of tufts) if (onScreen(t.x, t.y)) list.push({ y: t.y, d: () => {
+    const sway = juice ? Math.sin(now * 1.6 + t.phase) * 0.6 : 0;
+    const b = t.bend + sway;
+    for (let i = 0; i < t.h; i++) {
+      const off = Math.round(b * (i / t.h) * (i / t.h) * 1.4);
+      rect(t.x + off, t.y - i, 1, 1, i === t.h - 1 ? P.grassTip : P.grass[2]);
+      rect(t.x - 2 + Math.round(off * 0.7), t.y - Math.min(i, t.h - 2), 1, 1, P.grass[2]);
+      rect(t.x + 2 + Math.round(off * 0.8), t.y - Math.min(i, t.h - 1), 1, 1, P.grassTip);
+    }
+    if (t.flower) { const off = Math.round(b * 1.4); rect(t.x + off - 1, t.y - t.h - 1, 3, 1, t.flower); rect(t.x + off, t.y - t.h - 2, 1, 3, t.flower); rect(t.x + off, t.y - t.h - 1, 1, 1, P.gold); }
+  } });
+  for (const k of rocks) if (onScreen(k.x, k.y)) list.push({ y: k.y, d: () => {
+    const r = k.r;
+    shadow(k.x, k.y + 1, 0, r * 2 + 4);
+    rect(k.x - r, k.y - r * 1.4, r * 2, r * 1.4 + 1, P.ink);
+    rect(k.x - r + 1, k.y - r * 1.4 - 1, r * 2 - 2, r * 1.4 + 2, P.ink);
+    rect(k.x - r + 1, k.y - r * 1.4, r * 2 - 2, r * 1.4, P.stone);
+    rect(k.x - r + 2, k.y - r * 1.4 + 1, r - 1, r * 0.6, P.stoneL);
+    rect(k.x, k.y - r * 0.5, r - 1, r * 0.5, P.stoneD);
+  } });
+  list.push({ y: dummy.y, d: () => {
+    const lean = Math.round(dummy.wob) + Math.round(dummy.kx);
+    const fl = dummy.flash > 0;
+    shadow(dummy.x, dummy.y, 0, 14);
+    rect(dummy.x - 1, dummy.y - 6, 3, 7, P.woodD);
+    for (let i = 0; i < 18; i++) {
+      const o = Math.round(lean * i / 18);
+      const c = fl ? P.white : (i > 13 ? '#c9a36b' : i % 5 === 0 ? P.woodD : '#b08a55');
+      rect(dummy.x - 5 + o, dummy.y - 6 - i, 10, 1, c);
+    }
+    rect(dummy.x - 9 + lean, dummy.y - 17, 18, 3, fl ? P.white : P.wood);
+    rect(dummy.x - 9 + lean, dummy.y - 18, 18, 1, P.ink);
+    rect(dummy.x - 9 + lean, dummy.y - 14, 18, 1, P.ink);
+  } });
+  list.push({ y: launcher.y, d: () => {
+    const warn = launcher.warn && Math.floor(now * 14) % 2 === 0;
+    const c = launcher.next === 'low' ? P.low : P.high;
+    shadow(launcher.x, launcher.y, 0, 18);
+    rect(launcher.x - 8, launcher.y - 10, 16, 11, P.ink);
+    rect(launcher.x - 7, launcher.y - 9, 14, 9, P.stoneD);
+    rect(launcher.x - 5, launcher.y - 14, 10, 5, P.ink);
+    rect(launcher.x - 4, launcher.y - 13, 8, 4, launcher.flash > 0 ? P.white : P.stone);
+    rect(launcher.x - 2, launcher.y - 12, 4, 2, warn || launcher.flash > 0 ? c : P.ink);
+    if (spar && launcher.warn) { text(launcher.next === 'low' ? 'I' : 'C', launcher.x, launcher.y - 24, c); }
+  } });
+  for (const s of shots) list.push({ y: s.y, d: () => {
+    shadow(s.x, s.y, s.kind === 'low' ? 0 : 14, 6);
+    if (s.kind === 'low') {
+      const f = Math.floor(s.spin) % 2;
+      rect(s.x - 3, s.y - 6, 6, 6, P.ink); rect(s.x - 2, s.y - 5, 4, 4, P.low); rect(s.x - 2 + f * 2, s.y - 5, 2, 2, '#ffd0a0');
+    } else {
+      const a = Math.atan2(s.vy, s.vx);
+      for (let i = -5; i <= 3; i++) rect(s.x + Math.cos(a) * i, s.y - 15 + Math.sin(a) * i * 0.75, 2, 1, i > 1 ? P.white : P.high);
+    }
+  } });
+  for (const gh of ghosts) list.push({ y: gh.y - 0.1, d: () => {
+    g.globalAlpha = 0.45 * (1 - gh.t / 0.18);
+    drawHero(gh.x, gh.y, gh.snap, { ghost: '#8fb0ff', moving: true });
+    g.globalAlpha = 1;
+  } });
+  list.push({ y: hero.y, d: () => {
+    shadow(hero.x, hero.y, hero.z, 11);
+    const moving = Math.hypot(hero.vx, hero.vy) > 8;
+    const blink = hero.inv > 0 && juice && Math.floor(now * 30) % 2 === 0;
+    const behind = hero.swing && hero.dirY < -0.3;
+    if (behind) drawSword(hero.x, hero.y);
+    if (!blink) drawHero(hero.x, hero.y, hero, { moving, breath: juice && !moving && Math.sin(now * 3) > 0.6, flash: hero.flash > 0.15 });
+    else { g.globalAlpha = 0.5; drawHero(hero.x, hero.y, hero, { moving }); g.globalAlpha = 1; }
+    if (!behind) drawSword(hero.x, hero.y);
+  } });
+  list.sort((a, b) => a.y - b.y);
+  for (const it of list) it.d();
+
+  for (const p of parts) {
+    g.globalAlpha = Math.max(0, 1 - p.t / p.life);
+    rect(p.x, p.y - p.z, p.size, p.size, p.c);
+  }
+  g.globalAlpha = 1;
+  for (const n of numbers) {
+    const u = n.t / 0.7;
+    const y = n.y - (juice ? 10 * (1 - Math.pow(1 - Math.min(1, u * 2), 3)) : 0);
+    if (n.text) text(n.text, n.x, y, P.gold);
+    else text(String(n.v), n.x, y, n.big ? P.gold : P.white);
+  }
+
+  // blit: whole-number scale, sub-pixel camera shift
+  vctx.fillStyle = '#000'; vctx.fillRect(0, 0, view.width, view.height);
+  const dw = W * S, dh = H * S;
+  const left = Math.floor((view.width - dw) / 2), topY = Math.floor((view.height - dh) / 2);
+  vctx.save();
+  vctx.beginPath(); vctx.rect(left, topY, dw, dh); vctx.clip();
+  vctx.drawImage(buf, 0, 0, W + 2, H + 2, left - Math.round(fx * S), topY - Math.round(fy * S), (W + 2) * S, (H + 2) * S);
+  // soft vignette over the pixels, for mood
+  const vg = vctx.createRadialGradient(view.width / 2, view.height / 2, dh * 0.35, view.width / 2, view.height / 2, dh * 0.85);
+  vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(8,4,20,0.55)');
+  vctx.fillStyle = vg; vctx.fillRect(left, topY, dw, dh);
+  vctx.restore();
+}
+
+// ---------- loop ----------
+let last = performance.now();
+function frame(t) {
+  let dt = Math.min(1 / 30, (t - last) / 1000);
+  last = t;
+  trauma = Math.max(0, trauma - dt * 1.8);
+  if (stop > 0) { stop -= dt; dt = 0; }       // hit-stop: everything holds for a few frames
+  if (dt > 0) {
+    now += dt;
+    updateHero(dt);
+    updateLauncher(dt);
+    updateShots(dt);
+    updateWorld(dt);
+    updateCamera(dt);
+  }
+  render();
+  requestAnimationFrame(frame);
+}
+window.feel = { hero, TUNE, keys, pressed, shots, launcher, dummy, setJuice: v => { juice = v; label('juiceState', v); }, step: s => { for (let i = 0; i < s * 60; i++) { now += 1 / 60; updateHero(1 / 60); updateLauncher(1 / 60); updateShots(1 / 60); updateWorld(1 / 60); updateCamera(1 / 60); } render(); }, press: k => { keys.add(k); pressed.set(k, now); }, release: k => keys.delete(k) };
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

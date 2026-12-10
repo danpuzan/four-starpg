@@ -19,6 +19,7 @@ import { createSmokeBoss } from './smokeboss.js';
 import { createSlimeMobs } from './slimemob.js';
 import { inkMaterial, outlineMaterial, inkify } from './inkstyle.js';
 import { createMocapHero, SOLDIER } from './mocaphero.js';
+import { drawPixelHero } from './pixelhero.js';
 import { glowMat } from './gfx.js';
 import { createTelegraph } from './telegraph.js';
 import { createAimView } from './aimview.js';
@@ -1907,6 +1908,7 @@ function start() {
     if (k === 'h') document.getElementById('panel').style.display = document.getElementById('panel').style.display === 'none' ? '' : 'none';
     if (k === '1') setLook('hd2d');
     if (k === '2') setLook('hybrid');
+    if (k === '3') setLook('pixel');
     keys[k] = true;
   });
   window.addEventListener('keyup', (e) => {
@@ -1996,6 +1998,56 @@ function start() {
   blob.rotation.x = -Math.PI / 2;
   blob.visible = false;
   scene.add(blob);
+  // D: a true 2D pixel hero (Dan 12/10: an indie single-player direction; Claude's build). pixelhero.js draws him
+  // into a small canvas every frame and he stands in the world on the same sprite. 1 pixel = 9 cm, so 20 px = 1.8 m.
+  const PIX = { w: 48, h: 48, feet: 40, m: 0.09 };
+  const pixCanvas = document.createElement('canvas');
+  pixCanvas.width = PIX.w;
+  pixCanvas.height = PIX.h;
+  const pixCtx = pixCanvas.getContext('2d');
+  const pixTex = new THREE.CanvasTexture(pixCanvas);
+  pixTex.magFilter = pixTex.minFilter = THREE.NearestFilter;
+  pixTex.generateMipmaps = false;
+  pixTex.encoding = THREE.sRGBEncoding;
+  const pix = { face: 'down', flip: false, stride: 0, squash: 0, squashV: 0, crouch: 0, z: 0, airborne: false, roll: null, wasAir: false };
+  function renderPixelHero(dt) {
+    const h = hero.holder.position;
+    const st = defense.stance;
+    const now = gameTime;
+    // the camera always looks north: facing +x is screen right, -z (north) shows his back
+    const yaw = hero.holder.rotation.y;
+    const fx = Math.sin(yaw), fz = Math.cos(yaw);
+    if (Math.abs(fx) > Math.abs(fz) * 0.9) {
+      pix.face = 'side';
+      pix.flip = fx < 0;
+    } else pix.face = fz < 0 ? 'up' : 'down';
+    // squash and stretch on a spring: stretch on takeoff, squash on landing (whole pixel rows)
+    const air = st.jump !== null;
+    if (air && !pix.wasAir) pix.squashV -= 100;
+    if (!air && pix.wasAir) pix.squashV += 125;
+    pix.wasAir = air;
+    pix.squashV += (-pix.squash * 420 - pix.squashV * 22) * dt;
+    pix.squash += pix.squashV * dt;
+    // the dash (E) is drawn as a roll
+    const dashing = hero.dodge && hero.dodge.until > now;
+    if (dashing && !pix.roll) pix.roll = { t: 0, dur: Math.max(0.15, hero.dodge.until - now) };
+    if (!dashing) pix.roll = null;
+    else pix.roll.t += dt;
+    pix.crouch = st.crouch;
+    pix.airborne = air;
+    pix.stride = anim.phase * 11 / Math.PI;   // the 3D stride drives the pixel run cycle, so feet still don't slide
+    pixCtx.clearRect(0, 0, PIX.w, PIX.h);
+    drawPixelHero(pixCtx, PIX.w / 2 + Math.round(st.weave * 3), PIX.feet, pix, {
+      moving: anim.speed > 0.6,
+      breath: anim.speed < 0.3 && Math.sin(now * 3) > 0.6,
+      flash: now - (hero.hurtAt ?? -9) < 0.12,
+      cast: !dashing && (hero.lockUntil > now || st.guard > 0.5),
+    });
+    pixTex.needsUpdate = true;
+    heroSprite.position.set(h.x, h.y + 0.08, h.z);   // a hair up, so the tilted sprite's boots don't dip into the ground
+    heroGhostSprite.position.copy(heroSprite.position);
+    blob.position.set(h.x, groundHeight(h) + 0.03, h.z);
+  }
   function renderHeroSprite() {
     // look at the hero along the main camera's own view direction, so the sprite matches the world's angle
     const h = hero.holder.position;
@@ -2066,7 +2118,20 @@ function start() {
   const settings = { look: 'hd2d', quality: 'high' };
   function setLook(look) {
     settings.look = look;
-    const hd2d = look === 'hd2d';
+    const pixel = look === 'pixel';
+    const hd2d = look === 'hd2d' || pixel;   // both hide the 3D hero and show a sprite
+    // the pixel look swaps the sprite's picture for the drawn canvas, anchored at his feet
+    for (const s of [heroSprite, heroGhostSprite]) {
+      s.material.map = pixel ? pixTex : spriteTarget.texture;
+      if (pixel) {
+        s.center.set(0.5, (PIX.h - PIX.feet) / PIX.h);
+        s.scale.set(PIX.w * PIX.m, PIX.h * PIX.m, 1);
+      } else {
+        s.center.set(0.5, -SPRITE_BOX.bottom / (SPRITE_BOX.top - SPRITE_BOX.bottom));
+        s.scale.set(SPRITE_BOX.right - SPRITE_BOX.left, SPRITE_BOX.top - SPRITE_BOX.bottom, 1);
+      }
+    }
+    heroSprite.material.color.setScalar(pixel ? 0.92 : 1);   // unlit: a touch darker so he sits in the night
     // in HD-2D the 3D hero (layer 1) and his x-ray silhouette (layer 2) are hidden from the main camera
     // and shown as the pixel sprite instead
     if (hd2d) {
@@ -2110,7 +2175,7 @@ function start() {
   document.querySelectorAll('[data-quality]').forEach(b => b.addEventListener('click', () => setQuality(b.dataset.quality)));
   document.getElementById('panel').addEventListener('pointerdown', e => e.stopPropagation());
   setPreset(PRESETS[params.get('cam')] ? params.get('cam') : 'arpg');
-  setLook(params.get('look') === 'hybrid' ? 'hybrid' : 'hd2d');
+  setLook(['hybrid', 'pixel'].includes(params.get('look')) ? params.get('look') : 'hd2d');
   document.querySelectorAll('[data-quality]').forEach(b => b.classList.toggle('on', QUALITY[b.dataset.quality] === quality));
 
   // ---------- xp and levels ----------
@@ -2824,6 +2889,7 @@ function start() {
     amount *= enemyDamage * (opt.src && opt.src.champion ? 1.3 : 1);
     amount = Math.max(1, Math.round(amount * (1 - stats.reduction)));   // armor
     hero.hp -= amount;
+    hero.hurtAt = now;   // the pixel hero flashes white
     lastCombat = gameTime;
     const p = hero.holder.position;
     damageNumber(p.x, 2.0, p.z, amount, '#e8735f');
@@ -4301,6 +4367,7 @@ function start() {
     const simDt = SHARED_WORLD ? real : viewDt;
     update(simDt, viewDt);
     if (settings.look === 'hd2d') renderHeroSprite();
+    else if (settings.look === 'pixel') renderPixelHero(viewDt);
     updateOcclusion(W(), H());
     if (!quality.post) {
       // low quality: straight to the screen, no glow or grade passes
