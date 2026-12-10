@@ -414,6 +414,8 @@ export function createHub({ scene, tex, models, obstacles, occ }) {
     for (let t = -long / 2 + rr; t <= long / 2 - rr + 0.01; t += rr * 0.9) obstacles.push({ x: x + along[0] * t, z: z + along[1] * t, r: rr });
   }
   const archUsers = [];
+  let kitReady = false;
+  const kitCallbacks = [];
   let archPiece = null;
   loader.load('art/hubkit.glb', (gltf) => {
     const piece = (name) => {
@@ -486,6 +488,8 @@ export function createHub({ scene, tex, models, obstacles, occ }) {
     armillary.position.set(ox, 22.2, oz);
     add(armillary);
     obstacles.push({ x: ox, z: oz, r: 4.0 });
+    kitReady = true;
+    for (const cb of kitCallbacks) cb();
   });
   const armillary = new THREE.Group();
   const ringMat = glowMat([1.6, 1.4, 0.9]);
@@ -728,6 +732,8 @@ export function createHub({ scene, tex, models, obstacles, occ }) {
         l.shadow.mapSize.set(512, 512);
         l.shadow.bias = -0.002;
         l.shadow.radius = 2;
+        l.shadow.camera.near = 0.3;
+        l.shadow.camera.far = 14;   // only what the fire can reach; the default (500 m) re-rendered the whole world six times
       }
       group.add(l);
       lamps.push({ light: l, fire: true, seed: i * 3.1 });
@@ -998,6 +1004,11 @@ export function createHub({ scene, tex, models, obstacles, occ }) {
     group,
     portals,
     npcs,
+    // run cb once the building kit is in the scene (main.js compiles its shaders then, in one go)
+    onKit(cb) {
+      if (kitReady) cb();
+      else kitCallbacks.push(cb);
+    },
     // other maps' portals (the one by Lumen's camp) get the carved arch too once the kit is in
     adoptPortal(p) {
       if (archPiece) p.useArch(archPiece.clone());
@@ -1007,7 +1018,9 @@ export function createHub({ scene, tex, models, obstacles, occ }) {
     spawn: { x: C.x + HUB.spawn.x, z: C.z + HUB.spawn.z },
     contains: p => Math.abs(p.x - C.x) < HUB.half + 30 && Math.abs(p.z - C.z) < HUB.half + 30,
     groundAt,
-    update(dt, t) {
+    // here = the hero is in the hub; away, its lights go dark but stay in the scene (no recompiles)
+    update(dt, t, here = true) {
+      starLight.intensity = here ? 1.4 : 0;
       for (const p of portals) p.update(t);
       star.rotation.y += dt * 0.7;
       star.position.y = 4.3 + TH + Math.sin(t * 1.3) * 0.12;
@@ -1022,7 +1035,7 @@ export function createHub({ scene, tex, models, obstacles, occ }) {
           l.cap.position.y = 3.65 + Math.sin(t * 0.9 + l.seed) * 0.12;
           l.halo.scale.setScalar(1.6 + Math.sin(t * 2.1 + l.seed) * 0.12);
         }
-        if (l.light) l.light.intensity = (l.fire ? 3.4 : 2.2) * (0.86 + Math.sin(t * (l.fire ? 11 : 2.1) + l.seed) * 0.07 + (l.fire ? Math.random() * 0.1 : 0));
+        if (l.light) l.light.intensity = (here ? 1 : 0) * (l.fire ? 3.4 : 2.2) * (0.86 + Math.sin(t * (l.fire ? 11 : 2.1) + l.seed) * 0.07 + (l.fire ? Math.random() * 0.1 : 0));
       }
       // brazier flames: rise, shrink and fade, then start again at the coals
       for (const f of flames) {

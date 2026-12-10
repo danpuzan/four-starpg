@@ -559,6 +559,8 @@ function start() {
   fireLight.shadow.mapSize.set(512, 512);
   fireLight.shadow.bias = -0.002;
   fireLight.shadow.radius = 2;
+  fireLight.shadow.camera.near = 0.3;
+  fireLight.shadow.camera.far = 14;   // only the camp; the default (500 m) re-rendered the whole forest six times a frame
   fireLight.castShadow = false;
   place('tree_stump_01', FIRE_POS.x + 2, FIRE_POS.z + 1.4, { height: 0.5, rot: 1 });
   place('dead_tree_trunk_02', FIRE_POS.x + 0.4, FIRE_POS.z - 2.6, { scale: 0.7, rot: 0.1 });
@@ -3882,11 +3884,12 @@ function start() {
     // the hub and the portals between maps. Its lights only exist while you are there (every light in the scene costs
     // every material), and its fog is thinner: a town square, not a forest
     const here = inHub(hp);
-    if (hub.group.visible !== here) hub.group.visible = here;
+    // (the hub's lights stay in the scene and are only dimmed while you are away: adding or removing a light makes
+    // every material in the game recompile at once - that froze the page on travel, Dan's playtest 12/09)
     if (scene.fog && scene.fog.density !== undefined) scene.fog.density = here ? 0.014 : 0.034;
     // the town is lit by its fires: dimmer moon, so warm pools and deep shadows carry the picture (like PoE's towns)
     moon.intensity = here ? 0.7 : 1.25;
-    hub.update(vdt, gameTime);
+    hub.update(vdt, gameTime, here);
     homePortal.update(gameTime);
     riftPortal.update(gameTime);
     updatePortals(now);
@@ -4334,6 +4337,17 @@ function start() {
       fpsAt = performance.now();
     }
   }
+  // Build every shader up front, while the game is still loading, instead of the first time something appears
+  // (Dan's playtest 12/09: freezes on the first Eclipse / boss death). The spells' on-the-fly materials join for this
+  // one compile; the hub's building kit gets its own compile when it arrives (hub.js onKit).
+  {
+    const warm = spells.warmupGroup();
+    warm.position.set(0, -50, 0);
+    scene.add(warm);
+    renderer.compile(scene, camera);
+    scene.remove(warm);
+  }
+  hub.onKit(() => renderer.compile(scene, camera));
   if (TEST_MODE) {
     (function loop() { if (!window.__stop) { frame(); setTimeout(loop, 16); } })();
   } else {

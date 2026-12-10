@@ -1909,6 +1909,26 @@ export function createSpells(ctx) {
   };
   const _buf = new THREE.Vector2();
   return {
+    // one of every material the spells create on the fly, so main.js can compile their shaders during loading
+    // (Dan's playtest 12/09: the first Eclipse froze the screen while its shaders were built mid-fight)
+    warmupGroup() {
+      const g = new THREE.Group();
+      const add = m => { g.add(m); return m; };
+      add(new THREE.Mesh(PLANE, coronaMat(C.light)));
+      add(new THREE.Mesh(BEAM, beamMat(C.light, 0.2)));
+      add(new THREE.Mesh(SPH, rimMat(C.shadowRim, 2)));
+      add(new THREE.Mesh(SPH, addMat(C.fire)));
+      add(new THREE.Sprite(spriteMat(glowTex, C.fire)));
+      add(new THREE.Mesh(PLANE, new THREE.MeshBasicMaterial({ map: ringTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })));
+      add(new THREE.Mesh(PLANE, new THREE.MeshBasicMaterial({ map: scorchTex, transparent: true, depthWrite: false, toneMapped: false })));
+      for (const m of [iceMat, goldMat, brassMat, mirrorMat, ghostMat]) add(new THREE.Mesh(OCTA, m));
+      const r = new Ribbon(4, C.bolt, 1.5);
+      r.set([V(0, 0, 0), V(1, 0, 0), V(2, 0, 0), V(3, 0, 0)], 0.1);
+      scene.remove(r.mesh);
+      add(r.mesh);
+      g.traverse((o) => { o.frustumCulled = false; });
+      return g;
+    },
     cast(cls, key, aim) {
       const fn = SPELLS[cls] && SPELLS[cls][key];
       if (fn) fn(aim);
