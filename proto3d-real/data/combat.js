@@ -25,7 +25,9 @@ export const HEIGHT = {
 };
 
 // None of the three can be held (Dan 12/09): each is a timed move with a short recovery, and V and B never overlap.
-export const JUMP = { time: 0.6, height: 0.95, recover: 0.25 };   // airborne (clears a low blow) while more than 0.25 m up
-export const DUCK = { time: 0.6, cooldown: 0.5 };                   // V: one bob-and-weave under the blow, then a short cooldown
-export const GUARD = { time: 0.35, cooldown: 0.6, taken: 0.6 };     // B: a single parry attempt; a mistimed one still takes 40% off
-export const PARRY = { chance: 0.3, window: 0.18 };  // share of mid blows that offer a parry; how early B may be pressed
+// Windows widened after Dan's playtest (12/09: "too strict / too hard"): parry 0.18 -> 0.3 s, block 0.35 -> 0.5 s,
+// duck 0.6 -> 0.75 s, jump clears a low blow from 0.15 m up (was 0.25).
+export const JUMP = { time: 0.6, height: 0.95, recover: 0.25, clear: 0.15 };   // airborne (clears a low blow) above `clear` m
+export const DUCK = { time: 0.75, cooldown: 0.45 };                  // V: one bob-and-weave under the blow, then a short cooldown
+export const GUARD = { time: 0.5, cooldown: 0.55, taken: 0.6 };      // B: a single parry attempt; a mistimed one still takes 40% off
+export const PARRY = { chance: 0.3, window: 0.3 };   // share of mid blows that offer a parry; how early B may be pressed

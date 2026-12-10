@@ -26,7 +26,7 @@ export function createDefense(g) {
     }
     return 4 * JUMP.height * u * (1 - u);
   }
-  const airborne = now => stance.jump !== null && jumpHeight(now) > 0.25;
+  const airborne = now => stance.jump !== null && jumpHeight(now) > JUMP.clear;
   const isDucking = now => now - stance.duckAt < DUCK.time;
   const isGuarding = now => now - stance.blockAt < GUARD.time;
 
