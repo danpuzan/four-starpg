@@ -20,6 +20,7 @@ import { createSlimeMobs } from './slimemob.js';
 import { inkMaterial, outlineMaterial, inkify } from './inkstyle.js';
 import { createMocapHero, SOLDIER } from './mocaphero.js';
 import { drawPixelHero } from './pixelhero.js';
+import { createSfx } from './sfx.js';
 import { glowMat } from './gfx.js';
 import { createTelegraph } from './telegraph.js';
 import { createAimView } from './aimview.js';
@@ -829,15 +830,20 @@ function start() {
     slash: null, wantTalk: false, stuckFor: 0, rig: {} };
   {
     const rig = hero.rig;
+    // two outfits on the same rig (Dan 12/10): the armoured 'knight' and the original hooded wanderer ('hooded',
+    // the dark robe, big pointed hood, black face with glowing eyes and red scarf of the first 3D tests)
+    const outfit = (name, ...objs) => objs.forEach(o => o.traverse((m) => { m.userData.outfit = name; }));
     // legs: thigh -> knee -> boot
     rig.legs = [-1, 1].map((side) => {
       const boot = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.09, 0.24), leather);
       boot.position.set(0, -0.43, 0.04);
       const greave = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.05, 0.26, 8, 1, true), plate);
       greave.position.set(0, -0.2, 0.012);
+      outfit('knight', greave);
       const knee = joint(0, -0.44, 0, limb(0.055, 0.045, 0.42, darkCloth), greave, boot);
       const kneeCap = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), plate);
       kneeCap.position.set(0, -0.43, 0.04);
+      outfit('knight', kneeCap);
       const thigh = joint(side * 0.1, 0.95, 0, limb(0.075, 0.058, 0.44, darkCloth), kneeCap, knee);
       return { thigh, knee, boot };
     });
@@ -894,6 +900,7 @@ function start() {
       hand.position.y = -0.3;
       const vambrace = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.045, 0.2, 8, 1, true), plate);
       vambrace.position.y = -0.17;
+      outfit('knight', vambrace);
       const elbow = joint(0, -0.3, 0, limb(0.045, 0.04, 0.29, darkCloth), vambrace, hand);
       const shoulder = joint(side * 0.25, 0.48, 0, limb(0.055, 0.047, 0.3, darkCloth), elbow);
       shoulder.rotation.z = side * 0.12;
@@ -936,7 +943,43 @@ function start() {
     mantle.position.y = 0.5;
     mantle.scale.z = 0.78;
     hero.cape = { mesh: cape, base: Float32Array.from(capePos.array), sway: 0 };
-    torso.add(chest, tabard, ...pauldrons, gorget, mantle, head, cape, ...rig.arms.map(a => a.shoulder));
+    outfit('knight', chest, tabard, ...pauldrons, gorget, mantle, hood, hoodPeak, face, mask, ...eyes, belt, skirt, cape);
+    // the hooded wanderer: a long robe in two parts (chest on the torso, a wide bell skirt on the hips, so the legs
+    // still stride under the hem), a big hood with a long tip falling back, a black face with two cold eyes,
+    // wide sleeves and the red scarf streaming behind (the cape's sway drives it)
+    const robeMat = new THREE.MeshStandardMaterial({ color: 0x1a1b2b, roughness: 1, envMapIntensity: 0.15, side: THREE.DoubleSide });
+    const scarfMat = new THREE.MeshStandardMaterial({ color: 0x8a2f20, roughness: 0.9, envMapIntensity: 0.3, side: THREE.DoubleSide });
+    const robeTop = new THREE.Mesh(jitter(lathe([[0.001, -0.02], [0.2, 0], [0.22, 0.2], [0.24, 0.42], [0.17, 0.56], [0.08, 0.64], [0.001, 0.65]], 16), 0.012), robeMat);
+    robeTop.scale.z = 0.8;
+    const robeSkirt = new THREE.Mesh(jitter(lathe([[0.2, 0.06], [0.27, -0.25], [0.37, -0.6], [0.44, -0.8]], 18), 0.02), robeMat);
+    robeSkirt.scale.z = 0.85;
+    hips.add(robeSkirt);
+    const bigHood = new THREE.Mesh(new THREE.SphereGeometry(0.19, 18, 14), robeMat);
+    bigHood.scale.set(1, 1.15, 1.1);
+    bigHood.position.set(0, 0.02, -0.02);
+    const hoodTip = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.42, 10), robeMat);
+    hoodTip.position.set(0, 0.16, -0.2);
+    hoodTip.rotation.x = -1.05;
+    const voidFace = new THREE.Mesh(new THREE.CircleGeometry(0.115, 16), new THREE.MeshBasicMaterial({ color: 0x020203 }));
+    voidFace.position.set(0, 0.0, 0.19);
+    const coldEyes = [-0.045, 0.045].map((ex) => {
+      const e = new THREE.Mesh(new THREE.SphereGeometry(0.02, 8, 6), eyeMat);
+      e.position.set(ex, 0.02, 0.2);
+      return e;
+    });
+    head.add(bigHood, hoodTip, voidFace, ...coldEyes);
+    const sleeves = rig.arms.map((a) => {
+      const s = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.11, 0.3, 10, 1, true), robeMat);
+      s.position.y = -0.2;
+      a.elbow.add(s);   // on the forearm, flaring at the wrist
+      return s;
+    });
+    const scarf = new THREE.Mesh(capeGeo, scarfMat);   // shares the cape geometry, so it ripples with it
+    scarf.scale.set(0.42, 0.75, 1);
+    scarf.position.set(0.08, 0.6, -0.16);
+    hero.scarf = scarf;
+    outfit('hooded', robeTop, robeSkirt, bigHood, hoodTip, voidFace, ...coldEyes, ...sleeves, scarf);
+    torso.add(chest, tabard, ...pauldrons, gorget, mantle, head, cape, robeTop, scarf, ...rig.arms.map(a => a.shoulder));
     Object.assign(rig, { hips, torso, head });
     hero.body.add(hips, torso, ...rig.legs.map(l => l.thigh));
     hero.body.traverse(o => { if (o.isMesh && o.material !== eyeMat) o.castShadow = true; });
@@ -974,6 +1017,12 @@ function start() {
     pos.needsUpdate = true;
     c.mesh.geometry.computeVertexNormals();
   }
+  // the item he lifts overhead when he picks something up (layer 1, so the pixel sprite shows it too)
+  const liftedItem = new THREE.Mesh(new THREE.OctahedronGeometry(1, 0), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }));
+  liftedItem.visible = false;
+  liftedItem.layers.set(1);
+  hero.holder.add(liftedItem);
+  const sfx = createSfx();
   const heroLight = new THREE.PointLight(0x7fd8ff, 0.5, 3.5, 2);
   scene.add(heroLight);
 
@@ -1847,6 +1896,7 @@ function start() {
     return hit;
   }
   renderer.domElement.addEventListener('pointerdown', (e) => {
+    sfx.wake();
     if (e.button !== 0) return;
     if (dialog) {
       advanceDialog();
@@ -1913,9 +1963,11 @@ function start() {
       closeShop();
       closeAsk();
     }
+    sfx.wake();   // browsers only allow sound after a key or click
     if (dialog) return;
     if (k === ' ') e.preventDefault();   // Space would scroll the page
-    if (!hero.dead && !e.repeat) defense.press(k, gameTime);   // Space jump, V duck, B parry
+    if (k === 'shift' && !e.repeat) buffered = { key: 'e', at: gameTime };   // Shift rolls too, like most action games
+    if (!hero.dead && !e.repeat && dimensionAllows(k)) defense.press(k, gameTime);   // Space jump, V duck, B parry
     if ((SKILLS[k] || classSkill(k)) && !e.repeat) {
       if (skillAim(k)) aiming = k;
       else buffered = { key: k, at: gameTime };
@@ -1998,6 +2050,20 @@ function start() {
   heroSprite.renderOrder = 2;
   heroSprite.visible = false;
   scene.add(heroSprite);
+  // a one-pixel dark outline around the rendered hero, the way hand-made sprites are inked, so he reads crisply
+  // against any ground (the drawn pixel hero already has his own, so it is off in that look)
+  const spriteOutline = { uTexel: { value: new THREE.Vector2(1 / spriteTarget.width, 1 / spriteTarget.height) }, uOutline: { value: 1 } };
+  heroSprite.material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, spriteOutline);
+    shader.fragmentShader = 'uniform vec2 uTexel;\nuniform float uOutline;\n' + shader.fragmentShader.replace('#include <map_fragment>', `
+      vec4 texel = texture2D(map, vUv);
+      if (texel.a < 0.5 && uOutline > 0.5) {
+        float o = max(max(texture2D(map, vUv + vec2(uTexel.x, 0.0)).a, texture2D(map, vUv - vec2(uTexel.x, 0.0)).a),
+                      max(texture2D(map, vUv + vec2(0.0, uTexel.y)).a, texture2D(map, vUv - vec2(0.0, uTexel.y)).a));
+        if (o > 0.5) texel = vec4(0.05, 0.035, 0.08, 1.0);
+      }
+      diffuseColor *= texel;`);
+  };
   // the same sprite as a flat silhouette, drawn only where something hides him
   const ghostMat = new THREE.SpriteMaterial({ map: spriteTarget.texture, alphaTest: 0.5, depthFunc: THREE.GreaterDepth, depthWrite: false, fog: false });
   ghostMat.onBeforeCompile = (shader) => {
@@ -2102,9 +2168,10 @@ function start() {
   function renderHeroSprite() {
     // look at the hero along the main camera's own view direction, so the sprite matches the world's angle
     const h = hero.holder.position;
-    const at = new THREE.Vector3(h.x, SPRITE_BOX.at, h.z);
-    const dir = new THREE.Vector3().subVectors(camera.position, at).normalize();
-    spriteCam.position.copy(at).addScaledVector(dir, 12);
+    const at = pixFeet.set(h.x, h.y + SPRITE_BOX.at, h.z);   // follows him up hills and into the air
+    const toCam = pixToCam.subVectors(camera.position, at);
+    const dist = toCam.length();
+    spriteCam.position.copy(at).addScaledVector(toCam, 12 / dist);
     spriteCam.lookAt(at);
     const bg = scene.background;
     const fog = scene.fog;
@@ -2120,9 +2187,15 @@ function start() {
     occ.occRadius.value = OCC_RADIUS;
     scene.background = bg;
     scene.fog = fog;
-    heroSprite.position.copy(at);
-    heroGhostSprite.position.copy(at);
-    blob.position.set(h.x, 0.03, h.z);
+    // pulled toward the camera along the line of sight (and shrunk to match), so the ground he stands on
+    // can't cut his feet off; on screen he stays exactly where he is
+    const pull = Math.min(PIX.pull, dist * 0.5);
+    heroSprite.position.copy(at).addScaledVector(toCam, pull / dist);
+    heroSprite.scale.set(SPRITE_BOX.right - SPRITE_BOX.left, SPRITE_BOX.top - SPRITE_BOX.bottom, 1).multiplyScalar((dist - pull) / dist);
+    heroGhostSprite.position.copy(heroSprite.position);
+    heroGhostSprite.scale.copy(heroSprite.scale);
+    blob.position.set(h.x, groundHeight(h) + 0.03, h.z);
+    heroSprite.material.color.setScalar(gameTime - (hero.hurtAt ?? -9) < 0.1 ? 3 : 1);   // a white flash when hit
   }
   const hdTarget = new THREE.WebGLRenderTarget(W(), H(), { type: THREE.HalfFloatType });
   const hdBloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 1.1, 0.75, 0.55);
@@ -2183,6 +2256,7 @@ function start() {
       }
     }
     heroSprite.material.color.setScalar(pixel ? 0.92 : 1);   // unlit: a touch darker so he sits in the night
+    spriteOutline.uOutline.value = pixel ? 0 : 1;
     // in HD-2D the 3D hero (layer 1) and his x-ray silhouette (layer 2) are hidden from the main camera
     // and shown as the pixel sprite instead
     if (hd2d) {
@@ -2226,7 +2300,64 @@ function start() {
   document.querySelectorAll('[data-quality]').forEach(b => b.addEventListener('click', () => setQuality(b.dataset.quality)));
   document.getElementById('panel').addEventListener('pointerdown', e => e.stopPropagation());
   setPreset(PRESETS[params.get('cam')] ? params.get('cam') : 'arpg');
-  setLook(['hybrid', 'hd2d'].includes(params.get('look')) ? params.get('look') : 'pixel');   // the drawn pixel hero is the default (Dan 12/10)
+  setLook(['hybrid', 'pixel'].includes(params.get('look')) ? params.get('look') : 'hd2d');   // the pixelated hooded wanderer is the default (Dan 12/10)
+
+  // ---------- dimension shift test (Dan's idea 12/10, a brainstorm to play with) ----------
+  // The hero exists in three "dimensions", each a look with its own moves:
+  //   2D (the flat drawn sprite): the weakest - no duck, no jump, and the roll only goes left, right, up or down;
+  //   Pixel 3D (the pixelated hooded wanderer): can duck, weave and parry;
+  //   3D (the full 3D hero): can jump over low attacks too.
+  // A heavy blow knocks you down a dimension, and so does casting your ultimate (R). For this test you climb back
+  // one dimension after a while without losing one; in the game that would come with progress.
+  const DIM = { names: ['2D', 'Pixel 3D', '3D'], looks: ['pixel', 'hd2d', 'hybrid'], heavy: 0.2, regain: 12 };
+  const dim = { on: false, level: 1, since: 0 };
+  const dimTag = document.createElement('div');
+  dimTag.style.cssText = 'position:absolute;left:150px;bottom:22px;padding:4px 10px;border-radius:12px;background:rgba(14,12,24,0.8);'
+    + 'color:#e9e4f5;font:13px "Marcellus SC",serif;letter-spacing:0.05em;pointer-events:none;display:none;z-index:6';
+  document.body.appendChild(dimTag);
+  function showDimTag() {
+    const moves = ['roll: 4 ways', 'roll, duck, parry', 'roll, duck, parry, jump'][dim.level];
+    dimTag.textContent = DIM.names[dim.level] + ' · ' + moves;
+    dimTag.style.color = ['#ff9f7a', '#f1d98a', '#9be8ff'][dim.level];
+  }
+  function setDimension(level, why) {
+    level = Math.max(0, Math.min(2, level));
+    if (level === dim.level) return;
+    const down = level < dim.level;
+    dim.level = level;
+    dim.since = gameTime;
+    setLook(DIM.looks[level]);
+    const p = hero.holder.position;
+    toast(down ? 'Flattened to ' + DIM.names[level] + (why ? ' (' + why + ')' : '') : 'Restored to ' + DIM.names[level], 1.6);
+    cam.shake = Math.max(cam.shake, down ? 0.3 : 0.12);
+    burst(p.x, 1.1, p.z, 36, down ? [2.4, 1.2, 1.0] : [1.0, 2.2, 3.0], { speed: 4, life: 0.5, size: 0.16, gravity: 0, up: 1 });
+    if (down) sfx.hurt(); else sfx.pickup(2);
+    showDimTag();
+  }
+  function setDimensions(on) {
+    dim.on = on;
+    dimTag.style.display = on ? '' : 'none';
+    if (on) {
+      dim.level = -1;
+      setDimension(1);
+    }
+    document.querySelectorAll('[data-dim]').forEach(b => b.classList.toggle('on', (b.dataset.dim === 'on') === on));
+  }
+  // which defense keys this dimension allows (the roll is limited in useSkill)
+  function dimensionAllows(k) {
+    if (!dim.on) return true;
+    if (k === ' ') return dim.level >= 2;
+    if (k === 'v' || k === 'b') return dim.level >= 1;
+    return true;
+  }
+  function dimensionHit(amount) {
+    if (dim.on && amount >= stats.maxHp * DIM.heavy) setDimension(dim.level - 1, 'a heavy blow');
+  }
+  function dimensionUpdate() {
+    if (dim.on && dim.level < 2 && gameTime - dim.since > DIM.regain) setDimension(dim.level + 1);
+  }
+  document.querySelectorAll('[data-dim]').forEach(b => b.addEventListener('click', () => setDimensions(b.dataset.dim === 'on')));
+  setDimensions(params.has('dim'));
   document.querySelectorAll('[data-quality]').forEach(b => b.classList.toggle('on', QUALITY[b.dataset.quality] === quality));
 
   // ---------- xp and levels ----------
@@ -2377,7 +2508,9 @@ function start() {
   }
   function arriveCollected(d, hp) {
     const R = Loot.RARITIES[d.item.rarity];
-    hero.pickup = { at: gameTime, color: R.color, icon: d.item.slot === 'weapon' ? 'blade' : 'gem' };   // the pixel hero holds it up
+    hero.pickup = { at: gameTime, color: R.color, icon: d.item.slot === 'weapon' ? 'blade' : 'gem' };   // the hero holds it up
+    liftedItem.material.color.set(R.color);
+    sfx.pickup(d.item.rarity);
     burst(hp.x, 1.2, hp.z, 10 + d.item.rarity * 6, R.beam || dullGlow, { speed: 2.2 + d.item.rarity * 0.5, life: 0.35, size: 0.12, gravity: 0, up: 0.5 });
     const s = toScreen(hp.x, 1.2, hp.z);
     const el = document.createElement('div');
@@ -2855,6 +2988,7 @@ function start() {
   }
   // every hero hit goes through here: skill base damage + flat gear damage, times level/gear %, maybe a crit
   function heroHit(e, base, mult = 1) {
+    sfx.hit();
     const riposte = alive(e) ? defense.riposte(gameTime) : 1;   // the first hit after a perfect parry
     if (riposte > 1) {
       mult *= riposte;
@@ -2941,7 +3075,9 @@ function start() {
     amount *= enemyDamage * (opt.src && opt.src.champion ? 1.3 : 1);
     amount = Math.max(1, Math.round(amount * (1 - stats.reduction)));   // armor
     hero.hp -= amount;
+    dimensionHit(amount);
     hero.hurtAt = now;   // the pixel hero flashes white
+    sfx.hurt();
     lastCombat = gameTime;
     const p = hero.holder.position;
     damageNumber(p.x, 2.0, p.z, amount, '#e8735f');
@@ -2981,6 +3117,7 @@ function start() {
     cooldowns[key] = now + cdSpan[key];
     hero.lockUntil = now + skill.lock;
     hero.lastSkill = { cls: spell ? heroClass : 'vanguard', key, start: now, lock: skill.lock };   // the pixel hero's cast pose
+    if (key === 'r' && dim.on) setDimension(dim.level - 1, 'your ultimate');   // the ultimate costs a dimension
     const dirX = Math.sin(angle);
     const dirZ = Math.cos(angle);
     if (spell) {
@@ -2991,6 +3128,7 @@ function start() {
     if (key === 'q') {
       // the blow lands at the end of the windup (see updateSlash), not on the key press
       hero.slash = { start: now, dirX, dirZ, hit: false };
+      sfx.swing();
     } else if (key === 'w') {
       // Shattered Sky: three bolts in a fan
       const spread = stats.powers.has('shatteredSky') ? [-0.22, 0, 0.22] : [0];
@@ -3003,10 +3141,20 @@ function start() {
         bolts.push({ mesh, vx: bx * skill.speed * spellSpeed, vz: bz * skill.speed * spellSpeed, travelled: 0 });
       }
       flashLight(p.x + dirX * 0.6, 1.3, p.z + dirZ * 0.6, 0x9fc4ff, 3, 0.15);
+      sfx.cast();
     } else if (key === 'e') {
-      hero.dodge = { vx: dirX * skill.distance / skill.lock, vz: dirZ * skill.distance / skill.lock, until: now + skill.lock, burned: new Set() };
+      // in the flat 2D dimension (Dan 12/10) the roll only goes left, right, up or down
+      let rx = dirX, rz = dirZ;
+      if (dim.on && dim.level === 0) {
+        if (Math.abs(rx) > Math.abs(rz)) { rx = Math.sign(rx); rz = 0; } else { rz = Math.sign(rz); rx = 0; }
+        hero.holder.rotation.y = Math.atan2(rx, rz);
+      }
+      hero.dodge = { vx: rx * skill.distance / skill.lock, vz: rz * skill.distance / skill.lock, until: now + skill.lock, dur: skill.lock, burned: new Set() };
+      sfx.roll();
     } else if (key === 'r') {
       ringFx(p.x, p.z, skill.radius, [1.2, 2.4, 4]);
+      sfx.cast();
+      sfx.land();
       for (let i = 0; i < 70; i++) {
         const a = (i / 70) * Math.PI * 2;
         const s = 7 + Math.random() * 4;
@@ -3126,7 +3274,7 @@ function start() {
   const S = () => ({ x: 0, v: 0 });
   const STRIDE = 3.3;   // metres per full run cycle (two steps)
   const anim = { phase: 0, speed: 0, accel: 0, px: 0, pz: 0, yaw: 0, init: false, lean: S(), bank: S(), armL: S(), armR: S(),
-    headX: S(), look: S(), lookTarget: 0, lookAt: 0, lastFoot: 0 };
+    headX: S(), look: S(), lookTarget: 0, lookAt: 0, lastFoot: 0, squash: S(), wasAir: false, wasDodge: false };
   // hero look test: the code-built wanderer, or a skinned mannequin with motion capture (Hero buttons, ?hero=mocap)
   const mocapHero = createMocapHero({ holder: hero.holder, runSpeed: HERO.speed, mats: { cloth, darkCloth, leather, plate, steel, eyeMat } });
   const realHero = createMocapHero({ holder: hero.holder, runSpeed: HERO.speed, url: SOLDIER, dressable: false });
@@ -3135,11 +3283,12 @@ function start() {
     mocapHero.visible = mode === 'mocap' || mode === 'mannequin';
     realHero.visible = mode === 'real';
     if (mocapHero.visible) mocapHero.mode = mode === 'mocap' ? 'dressed' : 'mannequin';
-    hero.body.traverse((o) => { if (o.isMesh) o.visible = !mocap; });   // the rig keeps running, unseen
+    const dress = mode === 'code' ? 'knight' : 'hooded';   // the mocap models leave the code rig running, unseen
+    hero.body.traverse((o) => { if (o.isMesh) o.visible = !mocap && (!o.userData.outfit || o.userData.outfit === dress); });
     document.querySelectorAll('[data-hero]').forEach(b => b.classList.toggle('on', b.dataset.hero === mode));
   }
   document.querySelectorAll('[data-hero]').forEach(b => b.addEventListener('click', () => setHeroModel(b.dataset.hero)));
-  setHeroModel(['mocap', 'mannequin', 'real'].includes(params.get('hero')) ? params.get('hero') : 'code');
+  setHeroModel(['code', 'mocap', 'mannequin', 'real'].includes(params.get('hero')) ? params.get('hero') : 'hooded');   // the hooded wanderer is the default (Dan 12/10)
   function animateHero(dt, now, moving) {
     const rig = hero.rig;
     const lerp = THREE.MathUtils.lerp;
@@ -3167,6 +3316,7 @@ function start() {
     if (foot !== anim.lastFoot) {
       anim.lastFoot = foot;
       if (w > 0.5) burst(hp.x + Math.cos(hero.holder.rotation.y) * (foot % 2 ? 0.1 : -0.1), 0.05, hp.z, 3, DUST, { speed: 0.8, life: 0.5, size: 0.18, gravity: -0.5, up: 0.2 });
+      if (w > 0.3 && !anim.wasAir) sfx.step();
     }
     // legs: the thigh swings through, the knee folds hard as the leg comes forward (heel toward the seat) and is
     // nearly straight at contact; the foot points down as it pushes off. Idle: one knee softly bent, weight on the other.
@@ -3249,6 +3399,7 @@ function start() {
         c.fired = true;
         c.recoil = 1;
         spells.cast(heroClass, c.key, c.aim);
+        sfx.cast();
       }
       c.recoil = Math.max(0, c.recoil - dt * 3.5);
       const kick = c.recoil * c.kick;
@@ -3298,14 +3449,66 @@ function start() {
     hero.body.rotation.x = lerp(hero.body.rotation.x, hero.dead ? -1.4 : (dodging ? 0.45 : 0.5 * stance.crouch), Math.min(1, dt * 10));
     hero.body.rotation.z = hero.dead ? 0 : bank + 0.4 * stance.weave;
     // duck (V): drop low, knees bent, body pitched forward under the blow and weaving to one side and back;
-    // a jump tucks the legs
-    const air = hero.holder.position.y;
+    // a jump tucks the legs (height above the ground under him, so hills don't read as a jump)
+    const air = Math.max(0, hero.holder.position.y - groundHeight(hero.holder.position));
     hero.body.position.y -= 0.42 * stance.crouch;
     hero.body.position.x += 0.25 * stance.weave;
+    hero.body.position.z = 0;
     rig.legs.forEach((l) => {
       l.thigh.rotation.x -= 1.0 * stance.crouch + air * 0.9;
       l.knee.rotation.x += 1.6 * stance.crouch + air * 1.6;
     });
+    // ---- snappy extras (Dan 12/10: "all the animations and actions and crisp snappy game-feel") ----
+    // the dash is a forward roll: tucked tight, turning once around his hips, which stay at a steady height
+    if (dodging) {
+      const u = 1 - (hero.dodge.until - now) / hero.dodge.dur;
+      const a = ease(Math.min(1, u * 1.1)) * Math.PI * 2;
+      const r = 0.5;   // hips above the feet once tucked
+      hero.body.rotation.x = a;
+      hero.body.position.y = 0.45 - r * Math.cos(a);
+      hero.body.position.z = -r * Math.sin(a);
+      rig.legs.forEach((l) => { l.thigh.rotation.x = -1.7; l.knee.rotation.x = 2.3; });
+      rig.arms.forEach((ar) => { ar.shoulder.rotation.x = -1.2; ar.elbow.rotation.x = -1.4; });
+    }
+    // picking something up: both arms high, the item held overhead in a glow, for a beat
+    const pk = hero.pickup && now - hero.pickup.at < PICKUP_TIME ? (now - hero.pickup.at) / PICKUP_TIME : -1;
+    if (pk >= 0 && !hero.dead && !dodging) {
+      const f = Math.min(1, pk / 0.12) * Math.min(1, (1 - pk) / 0.2);
+      rig.arms.forEach((ar, i) => {
+        ar.shoulder.rotation.x = lerp(ar.shoulder.rotation.x, -2.75, f);
+        ar.shoulder.rotation.z = lerp(ar.shoulder.rotation.z, (i ? -1 : 1) * 0.25, f);
+        ar.elbow.rotation.x = lerp(ar.elbow.rotation.x, -0.25, f);
+      });
+      hero.sword.visible = f < 0.5;
+      rig.head.rotation.x = lerp(rig.head.rotation.x, -0.35, f);   // looks up at it
+      liftedItem.visible = true;
+      liftedItem.position.set(0, 2.28 + Math.sin(pk * Math.PI) * 0.06, 0.05);
+      liftedItem.rotation.y += dt * 4;
+      liftedItem.scale.setScalar(0.17 * Math.min(1, pk / 0.15));
+    } else {
+      liftedItem.visible = false;
+      hero.sword.visible = true;
+    }
+    // hit: he flinches back from the blow, head snapping, and springs back
+    const ht = now - (hero.hurtAt ?? -9);
+    if (ht < 0.3 && !hero.dead) {
+      const f = Math.sin(Math.min(1, ht / 0.3) * Math.PI) * (1 - ht / 0.3);
+      rig.torso.rotation.x -= 0.55 * f;
+      rig.head.rotation.x -= 0.4 * f;
+      rig.arms.forEach((ar) => { ar.shoulder.rotation.z += (ar === rig.arms[0] ? 1 : -1) * 0.5 * f; });
+    }
+    // squash and stretch on a spring: stretch at takeoff and into a roll, squash on landing and when hit
+    const inAir = stance.jump !== null;
+    if (inAir && !anim.wasAir) { anim.squash.v -= 7; sfx.jump(); }
+    if (!inAir && anim.wasAir) { anim.squash.v += 9; sfx.land(); }
+    if (stance.crouch > 0.05 && !anim.wasCrouch) (stance.weave ? sfx.weave : sfx.duck)();
+    anim.wasCrouch = stance.crouch > 0.05;
+    if (stance.parryAt !== anim.lastParry) { if (anim.lastParry !== undefined) sfx.parry(); anim.lastParry = stance.parryAt; }
+    anim.wasAir = inAir;
+    if (dodging && !anim.wasDodge) anim.squash.v -= 6;
+    anim.wasDodge = dodging;
+    const sq = spring(anim.squash, 0, sdt, 3.2, 0.35);
+    hero.body.scale.set(1 + sq * 0.5, 1 - sq, 1 + sq * 0.5);
     anim.crouch = stance.crouch;
     anim.weave = stance.weave;
     anim.guard = stance.guard;
@@ -3913,6 +4116,7 @@ function start() {
     let moving = false;
     updateAim(aiming && skillAim(aiming), now, aiming && cooldowns[aiming] <= now);
     defense.update(dt, now);
+    dimensionUpdate();
     cues.update(now);
 
     // hero
