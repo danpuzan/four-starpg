@@ -30,7 +30,7 @@ read this, then `GAME-PLAN.md` (what we're building), `DESIGN.md` (decision log,
 | `mocaphero.js` | skinned mocap hero tests (dressed mannequin, real sample character), loaded from three.js's GitHub at runtime |
 
 Panel toggles: class, Stormbrand look (Current/Pro/Ink), Hero (Code-built / Mocap wanderer / Bare mocap / Real model),
-Warden (3D / Graphic ink 3D), quality, look, camera. URL params: `?class= &fx= &hero= &warden= &q= &look=`.
+Warden (3D / Graphic ink 3D), quality, look, camera. URL params: `?class= URL params: `?class= &fx= &hero= &warden= &q= &look=`.fx=ink URL params: `?class= &fx= &hero= &warden= &q= &look=`.hero=hooded|original|code|mocap URL params: `?class= &fx= &hero= &warden= &q= &look=`.warden=3d|graphic|ink URL params: `?class= &fx= &hero= &warden= &q= &look=`.mobs=classic URL params: `?class= &fx= &hero= &warden= &q= &look=`.cam=auto URL params: `?class= &fx= &hero= &warden= &q= &look=`.q= URL params: `?class= &fx= &hero= &warden= &q= &look=`.look=hd2d|hybrid|pixel|pixel3d URL params: `?class= &fx= &hero= &warden= &q= &look=`.sprite=smooth|stepped|chunky URL params: `?class= &fx= &hero= &warden= &q= &look=`.dim`. Keys 1-4 pick the look; Shift = roll. New 12/10: proto2d/, proto3d-real/pixelhero.js, proto3d-real/sfx.js.
 
 ## Gotchas learned the hard way
 - **Bloom is very sensitive.** Spell lights are scaled by `LIGHT = 0.4`; keep particle/shader brightness low or the
