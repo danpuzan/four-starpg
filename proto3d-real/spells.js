@@ -194,8 +194,41 @@ export function createSpells(ctx) {
       uv = vec2(c * uv.x - s * uv.y, s * uv.x + c * uv.y) + 0.5;
       gl_FragColor = vec4(vC.rgb, texture2D(map, uv).a * vC.a);
     }`;
+  // ---------- the ink look (Dan 12/10: "ink versions of all of the spells", toggled like Stormbrand's) ----------
+  // Hard edges, flat colour bands and black outlines, in normal blending so the black can cover. Every spell is built
+  // from the same pieces (particles, ribbons, glowing meshes, sprites, beams, ground marks), so inking the pieces inks
+  // every spell. Fading becomes shrinking: nothing turns see-through, it gets smaller and is gone.
+  const isInk = () => look === 'ink';
+  const hue = (c) => { const m = Math.max(c[0], c[1], c[2], 1e-4); return c.map(v => v / m); };
+  const inkGlowFrag = `
+    varying vec4 vC;
+    varying float vRot;
+    void main() {
+      float r = length(gl_PointCoord * 2.0 - 1.0);
+      float edge = clamp(vC.a * 1.3, 0.0, 1.0);
+      if (edge < 0.25 || r > edge) discard;
+      float m = max(max(vC.r, vC.g), max(vC.b, 1e-4));
+      vec3 h = vC.rgb / m;
+      vec3 c = r > edge - 0.28 ? vec3(0.0) : r < edge * 0.35 ? mix(h, vec3(1.0), 0.7) : h;
+      gl_FragColor = vec4(c, 1.0);
+    }`;
+  const inkSmokeFrag = `
+    uniform sampler2D map;
+    varying vec4 vC;
+    varying float vRot;
+    void main() {
+      vec2 uv = gl_PointCoord - 0.5;
+      float c = cos(vRot);
+      float s = sin(vRot);
+      uv = vec2(c * uv.x - s * uv.y, s * uv.x + c * uv.y) + 0.5;
+      float a = texture2D(map, uv).a * vC.a * 2.4;
+      if (a < 0.3) discard;
+      // smoke stays a mid grey tinted by its colour (dark smoke inked solid black buried the fight)
+      vec3 fill = mix(vec3(0.3, 0.29, 0.33), min(vC.rgb, vec3(1.0)), 0.45) + 0.06;
+      gl_FragColor = vec4(a < 0.37 ? vec3(0.0) : fill, 1.0);
+    }`;
   class Pool {
-    constructor(max, frag, blending, fadeIn, extra = {}) {
+    constructor(max, frag, blending, fadeIn, extra = {}, inkFrag = null) {
       this.max = max;
       this.n = 0;
       this.fadeIn = fadeIn;
@@ -221,7 +254,14 @@ export function createSpells(ctx) {
       pts.frustumCulled = false;
       pts.renderOrder = blending === THREE.AdditiveBlending ? 6 : 5;
       scene.add(pts);
+      this.pts = pts;
+      this.mats = {
+        normal: mat,
+        ink: new THREE.ShaderMaterial({ uniforms: mat.uniforms, vertexShader: pointVert, fragmentShader: inkFrag || frag,
+          blending: THREE.NormalBlending, transparent: true, depthWrite: false }),
+      };
     }
+    setInk(on) { this.pts.material = on ? this.mats.ink : this.mats.normal; }
     spawn(o) {
       if (this.n >= this.max) return;
       const i = this.n++;
@@ -283,8 +323,8 @@ export function createSpells(ctx) {
       for (const name of ['position', 'rgba', 'size', 'rot']) this.geo.attributes[name].needsUpdate = true;
     }
   }
-  const glow = new Pool(3500, glowFrag, THREE.AdditiveBlending, 14);
-  const smoke = new Pool(700, smokeFrag, THREE.NormalBlending, 4, { map: { value: smokeTex } });
+  const glow = new Pool(3500, glowFrag, THREE.AdditiveBlending, 14, {}, inkGlowFrag);
+  const smoke = new Pool(700, smokeFrag, THREE.NormalBlending, 4, { map: { value: smokeTex } }, inkSmokeFrag);
   // spawn `rate * dt` particles this frame (fractions carry over by chance), scaled by the quality setting
   function many(n, fn) {
     n *= ctx.quality();
@@ -328,11 +368,25 @@ export function createSpells(ctx) {
       vec3 deep = uColor * (uColor / m);
       gl_FragColor = vec4((deep * glow * 0.5 + uColor * glow * glow * 0.35 + vec3(0.6) * core * uCore) * uAlpha * ends, 1.0);
     }`;
+  // ink: a white core, the flat colour, a black outline; it thins instead of fading
+  const inkRibbonFrag = `
+    uniform vec3 uColor;
+    uniform float uAlpha;
+    uniform float uCore;
+    varying vec2 vUv;
+    void main() {
+      float w = clamp(uAlpha, 0.0, 1.0) * smoothstep(0.0, 0.08, vUv.x) * smoothstep(1.0, 0.92, vUv.x);
+      float d = abs(vUv.y - 0.5) * 2.0 / max(w, 0.001);
+      if (w < 0.2 || d > 0.8) discard;
+      float m = max(max(uColor.r, uColor.g), max(uColor.b, 1e-4));
+      vec3 c = d > 0.55 ? vec3(0.0) : d < 0.12 + 0.1 * min(uCore, 1.5) ? vec3(1.0) : uColor / m;
+      gl_FragColor = vec4(c, 1.0);
+    }`;
   const _tan = V();
   const _view = V();
   const _side = V();
   class Ribbon {
-    constructor(max, color, core = 1.2) {
+    constructor(max, color, core = 1.2, inked = null) {
       this.max = max;
       this.pos = new Float32Array(max * 6);
       this.uv = new Float32Array(max * 4);
@@ -347,10 +401,11 @@ export function createSpells(ctx) {
       g.setIndex(idx);
       g.setDrawRange(0, 0);
       this.geo = g;
+      const ink = inked ?? isInk();
       this.mat = new THREE.ShaderMaterial({
         uniforms: { uColor: { value: new THREE.Color(...color) }, uAlpha: { value: 1 }, uCore: { value: core } },
-        vertexShader: ribbonVert, fragmentShader: ribbonFrag,
-        transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+        vertexShader: ribbonVert, fragmentShader: ink ? inkRibbonFrag : ribbonFrag,
+        transparent: true, blending: ink ? THREE.NormalBlending : THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
       });
       this.mesh = new THREE.Mesh(g, this.mat);
       this.mesh.frustumCulled = false;
@@ -469,11 +524,20 @@ export function createSpells(ctx) {
     metalness: 1, roughness: 0.04, envMapIntensity: 3.2, side: THREE.DoubleSide, transparent: true, opacity: 0.92 }));
   const ghostMat = keep(new THREE.MeshStandardMaterial({ color: new THREE.Color(0.8, 0.88, 0.95), emissive: new THREE.Color(0.12, 0.17, 0.24),
     metalness: 1, roughness: 0.08, envMapIntensity: 3, transparent: true, opacity: 0.85 }));
-  function addMat(color, opacity = 1) {
+  function addMat(color, opacity = 1, ink = isInk()) {
+    if (ink) {
+      return new THREE.MeshBasicMaterial({ color: new THREE.Color(...hue(color)), transparent: true, opacity,
+        depthWrite: false, toneMapped: false, fog: false, side: THREE.DoubleSide });
+    }
     return new THREE.MeshBasicMaterial({ color: new THREE.Color(...color), transparent: true, opacity,
       blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, fog: false, side: THREE.DoubleSide });
   }
-  function spriteMat(tex, color) {
+  function spriteMat(tex, color, ink = isInk()) {
+    if (ink) {
+      // the soft glow cut at a hard edge: a flat disc or ring
+      return new THREE.SpriteMaterial({ map: tex, color: new THREE.Color(...hue(color)), alphaTest: 0.45,
+        transparent: true, depthWrite: false, toneMapped: false, fog: false });
+    }
     return new THREE.SpriteMaterial({ map: tex, color: new THREE.Color(...color), blending: THREE.AdditiveBlending,
       transparent: true, depthWrite: false, toneMapped: false, fog: false });
   }
@@ -499,6 +563,17 @@ export function createSpells(ctx) {
     hot.scale.setScalar(r * 0.55);
     const h = new THREE.Sprite(spriteMat(glowTex, color.map(c => c * (c / m) * 0.45)));
     h.scale.setScalar(halo);
+    if (isInk()) {
+      // ink: the dark halo becomes a hard black outline just outside the core, drawn behind it; no glow
+      dark.material.alphaTest = 0.2;
+      dark.material.opacity = 1;
+      dark.scale.setScalar(r * 4.2);
+      dark.renderOrder = 3;
+      core.renderOrder = 5;
+      hot.renderOrder = 6;
+      hot.material.color.setRGB(1, 1, 1).lerp(core.material.color, 0.3);
+      h.visible = false;
+    }
     g.add(dark, core, hot, h);
     scene.add(g);
     return g;
@@ -515,7 +590,26 @@ export function createSpells(ctx) {
       gl_Position = projectionMatrix * mv;
     }`;
   // glow only at the silhouette edge (a dark orb's corona)
-  function rimMat(color, power) {
+  function rimMat(color, power, ink = isInk()) {
+    if (ink) {
+      // ink: a flat coloured rim with a black outer line
+      return new THREE.ShaderMaterial({
+        uniforms: { uColor: { value: new THREE.Color(...hue(color)) }, uPow: { value: power }, uAlpha: { value: 1 } },
+        vertexShader: rimVert,
+        fragmentShader: `
+          uniform vec3 uColor;
+          uniform float uPow;
+          uniform float uAlpha;
+          varying vec3 vN;
+          varying vec3 vV;
+          void main() {
+            float f = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), uPow);
+            if (uAlpha < 0.2 || f < 0.3) discard;
+            gl_FragColor = vec4(f > 0.75 ? vec3(0.0) : uColor, 1.0);
+          }`,
+        transparent: true, depthWrite: false,
+      });
+    }
     return new THREE.ShaderMaterial({
       uniforms: { uColor: { value: new THREE.Color(...color) }, uPow: { value: power }, uAlpha: { value: 1 } },
       vertexShader: rimVert,
@@ -533,7 +627,30 @@ export function createSpells(ctx) {
     });
   }
   // a pillar of light: brightest in its middle, streaks running down it, fading out high above
-  function beamMat(color, bright) {
+  function beamMat(color, bright, ink = isInk()) {
+    if (ink) {
+      // ink: a white heart, flat colour bands with darker streaks running down, a black edge
+      return new THREE.ShaderMaterial({
+        uniforms: { uColor: { value: new THREE.Color(...hue(color)) }, uTime: { value: 0 }, uBright: { value: bright } },
+        vertexShader: rimVert,
+        fragmentShader: `
+          uniform vec3 uColor;
+          uniform float uTime;
+          uniform float uBright;
+          varying vec3 vN;
+          varying vec3 vV;
+          varying vec2 vUv;
+          void main() {
+            float body = pow(abs(dot(normalize(vN), normalize(vV))), 1.8) * min(uBright, 1.0);
+            float fade = smoothstep(1.0, 0.2, vUv.y) * smoothstep(0.0, 0.015, vUv.y);
+            if (fade < 0.4 || body < 0.12) discard;
+            float streak = sin(vUv.x * 50.0 + vUv.y * 8.0 - uTime * 28.0) * sin(vUv.x * 19.0 + uTime * 7.0);
+            vec3 c = body < 0.24 ? vec3(0.0) : body > 0.8 ? vec3(1.0) : streak > 0.35 ? uColor * 0.72 : uColor;
+            gl_FragColor = vec4(c, 1.0);
+          }`,
+        transparent: true, depthWrite: false,
+      });
+    }
     return new THREE.ShaderMaterial({
       uniforms: { uColor: { value: new THREE.Color(...color) }, uTime: { value: 0 }, uBright: { value: bright } },
       vertexShader: rimVert,
@@ -562,9 +679,14 @@ export function createSpells(ctx) {
   // drawn on top in main.js) always read first in a busy fight
   const GROUND_GLOW = 0.65;
   function decal(tex, p, size, color, dur, { spin = 0, grow = 0, blending = THREE.AdditiveBlending, curve = null } = {}) {
-    if (blending === THREE.AdditiveBlending) color = color.map(c => c * GROUND_GLOW);
+    const ink = isInk();
+    if (ink && blending === THREE.AdditiveBlending) {
+      // ink: glowing marks become flat painted ones that wear away (alpha test) instead of fading
+      color = hue(color);
+      blending = THREE.NormalBlending;
+    } else if (blending === THREE.AdditiveBlending) color = color.map(c => c * GROUND_GLOW);
     const m = new THREE.Mesh(PLANE, new THREE.MeshBasicMaterial({ map: tex, color: new THREE.Color(...color), transparent: true, blending,
-      depthWrite: false, toneMapped: false, fog: blending !== THREE.AdditiveBlending }));
+      depthWrite: false, toneMapped: false, fog: blending !== THREE.AdditiveBlending, alphaTest: ink ? 0.3 : 0 }));
     m.rotation.x = -Math.PI / 2;
     lift = (lift + 1) % 20;
     m.position.set(p.x, 0.035 + lift * 0.002 + (ctx.groundAt ? ctx.groundAt(p) : 0), p.z);
@@ -1922,10 +2044,21 @@ export function createSpells(ctx) {
       add(new THREE.Mesh(PLANE, new THREE.MeshBasicMaterial({ map: ringTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })));
       add(new THREE.Mesh(PLANE, new THREE.MeshBasicMaterial({ map: scorchTex, transparent: true, depthWrite: false, toneMapped: false })));
       for (const m of [iceMat, goldMat, brassMat, mirrorMat, ghostMat]) add(new THREE.Mesh(OCTA, m));
-      const r = new Ribbon(4, C.bolt, 1.5);
-      r.set([V(0, 0, 0), V(1, 0, 0), V(2, 0, 0), V(3, 0, 0)], 0.1);
-      scene.remove(r.mesh);
-      add(r.mesh);
+      // and the ink look's versions of the same pieces
+      add(new THREE.Mesh(BEAM, beamMat(C.light, 0.2, true)));
+      add(new THREE.Mesh(SPH, rimMat(C.shadowRim, 2, true)));
+      add(new THREE.Mesh(SPH, addMat(C.fire, 1, true)));
+      add(new THREE.Sprite(spriteMat(glowTex, C.fire, true)));
+      add(new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0x050408, transparent: true, alphaTest: 0.2, depthWrite: false, fog: false })));
+      add(new THREE.Mesh(PLANE, new THREE.MeshBasicMaterial({ map: ringTex, transparent: true, depthWrite: false, toneMapped: false, alphaTest: 0.3 })));
+      add(new THREE.Points(glow.geo, glow.mats.ink));
+      add(new THREE.Points(smoke.geo, smoke.mats.ink));
+      for (const ink of [false, true]) {
+        const r = new Ribbon(4, C.bolt, 1.5, ink);
+        r.set([V(0, 0, 0), V(1, 0, 0), V(2, 0, 0), V(3, 0, 0)], 0.1);
+        scene.remove(r.mesh);
+        add(r.mesh);
+      }
       g.traverse((o) => { o.frustumCulled = false; });
       return g;
     },
@@ -1935,7 +2068,12 @@ export function createSpells(ctx) {
     },
     get luck() { return luck; },
     get look() { return look; },
-    set look(v) { look = ['pro', 'ink'].includes(v) ? v : 'current'; },
+    // 'ink' inks every spell (Dan 12/10); 'pro' is a Stormbrand-only test, the rest stay current under it
+    set look(v) {
+      look = ['pro', 'ink'].includes(v) ? v : 'current';
+      glow.setInk(look === 'ink');
+      smoke.setInk(look === 'ink');
+    },
     update(dt) {
       T += dt;
       renderer.getDrawingBufferSize(_buf);

@@ -1010,6 +1010,23 @@ function start() {
     depthWrite: false,
     transparent: true,
   });
+  // the ink spell look (Dan 12/10) inks these sparks too: a flat disc with a black edge that shrinks instead of fading
+  const pInkMat = new THREE.ShaderMaterial({
+    uniforms: pMat.uniforms,
+    vertexShader: pMat.vertexShader,
+    fragmentShader: `
+      varying vec4 vColor;
+      void main() {
+        float r = length(gl_PointCoord - 0.5) * 2.0;
+        float edge = clamp(vColor.a * 1.2, 0.0, 1.0);
+        if (edge < 0.25 || r > edge) discard;
+        float m = max(max(vColor.r, vColor.g), max(vColor.b, 1e-4));
+        vec3 h = vColor.rgb / m;
+        gl_FragColor = vec4(r > edge - 0.28 ? vec3(0.0) : r < edge * 0.35 ? mix(h, vec3(1.0), 0.7) : h, 1.0);
+      }`,
+    depthWrite: false,
+    transparent: true,
+  });
   const particlePoints = new THREE.Points(pGeo, pMat);
   particlePoints.frustumCulled = false;
   scene.add(particlePoints);
@@ -2000,7 +2017,9 @@ function start() {
   scene.add(blob);
   // D: a true 2D pixel hero (Dan 12/10: an indie single-player direction; Claude's build). pixelhero.js draws him
   // into a small canvas every frame and he stands in the world on the same sprite. 1 pixel = 9 cm, so 20 px = 1.8 m.
-  const PIX = { w: 48, h: 48, feet: 40, m: 0.09 };
+  const PIX = { w: 48, h: 48, feet: 40, m: 0.09, pull: 1.4 };
+  const pixFeet = new THREE.Vector3();
+  const pixToCam = new THREE.Vector3();
   const pixCanvas = document.createElement('canvas');
   pixCanvas.width = PIX.w;
   pixCanvas.height = PIX.h;
@@ -2010,6 +2029,29 @@ function start() {
   pixTex.generateMipmaps = false;
   pixTex.encoding = THREE.sRGBEncoding;
   const pix = { face: 'down', flip: false, stride: 0, squash: 0, squashV: 0, crouch: 0, z: 0, airborne: false, roll: null, wasAir: false };
+  // which pose each skill plays, and the colour at the hand (pixelhero.js POSES)
+  const SPELL_POSE = {
+    vanguard: { q: ['slash', '#dfe6f3'], w: ['bolt', '#9fc4ff'], r: ['nova', '#7fb4ff'] },
+    elementalist: { q: ['bolt', '#ff9a3c'], w: ['bolt', '#9fe0ff'], r: ['bolt', '#c9a0ff'], t: ['bolt', '#e8f4ff'], g: ['raise', '#ffe08a'] },
+    fortune: { q: ['volley', '#f1c75a'], w: ['beam', '#ffd76a'], r: ['raise', '#f1c75a'] },
+    mirror: { q: ['ward', '#dff0ff'], w: ['blink', '#dff0ff'], r: ['bolt', '#e6f2ff'] },
+  };
+  const PICKUP_TIME = 0.9;
+  function pixelPose(now, fx, fz) {
+    if (hero.dead) return { kind: 'dead', u: 1 };
+    if (hero.pickup && now - hero.pickup.at < PICKUP_TIME) {
+      return { kind: 'pickup', u: (now - hero.pickup.at) / PICKUP_TIME, item: hero.pickup };
+    }
+    if (now - (hero.hurtAt ?? -9) < 0.25) return { kind: 'hurt', u: (now - hero.hurtAt) / 0.25 };
+    const ls = hero.lastSkill;
+    const p = ls && SPELL_POSE[ls.cls] && SPELL_POSE[ls.cls][ls.key];
+    if (p) {
+      const span = Math.max(0.3, ls.lock + 0.12);   // a short follow-through after control returns
+      const u = (now - ls.start) / span;
+      if (u < 1) return { kind: p[0], color: p[1], u, dirX: fx, dirY: fz };
+    }
+    return null;
+  }
   function renderPixelHero(dt) {
     const h = hero.holder.position;
     const st = defense.stance;
@@ -2041,11 +2083,20 @@ function start() {
       moving: anim.speed > 0.6,
       breath: anim.speed < 0.3 && Math.sin(now * 3) > 0.6,
       flash: now - (hero.hurtAt ?? -9) < 0.12,
-      cast: !dashing && (hero.lockUntil > now || st.guard > 0.5),
+      pose: dashing ? null : pixelPose(now, fx, fz) || (st.guard > 0.5 ? { kind: 'ward', u: 0.5, dirX: fx, dirY: fz } : null),
     });
     pixTex.needsUpdate = true;
-    heroSprite.position.set(h.x, h.y + 0.08, h.z);   // a hair up, so the tilted sprite's boots don't dip into the ground
+    // The sprite faces the camera, so from the high view its lower half leans into the ground and the ground hid his
+    // legs. Pulling it toward the camera along the line of sight (and shrinking it to match) keeps him exactly where
+    // he was on screen, but in front of the ground he stands on.
+    const feet = pixFeet.set(h.x, h.y + 0.05, h.z);
+    const toCam = pixToCam.subVectors(camera.position, feet);
+    const dist = toCam.length();
+    const pull = Math.min(PIX.pull, dist * 0.5);
+    heroSprite.position.copy(feet).addScaledVector(toCam, pull / dist);
+    heroSprite.scale.set(PIX.w * PIX.m, PIX.h * PIX.m, 1).multiplyScalar((dist - pull) / dist);
     heroGhostSprite.position.copy(heroSprite.position);
+    heroGhostSprite.scale.copy(heroSprite.scale);
     blob.position.set(h.x, groundHeight(h) + 0.03, h.z);
   }
   function renderHeroSprite() {
@@ -2175,7 +2226,7 @@ function start() {
   document.querySelectorAll('[data-quality]').forEach(b => b.addEventListener('click', () => setQuality(b.dataset.quality)));
   document.getElementById('panel').addEventListener('pointerdown', e => e.stopPropagation());
   setPreset(PRESETS[params.get('cam')] ? params.get('cam') : 'arpg');
-  setLook(['hybrid', 'pixel'].includes(params.get('look')) ? params.get('look') : 'hd2d');
+  setLook(['hybrid', 'hd2d'].includes(params.get('look')) ? params.get('look') : 'pixel');   // the drawn pixel hero is the default (Dan 12/10)
   document.querySelectorAll('[data-quality]').forEach(b => b.classList.toggle('on', QUALITY[b.dataset.quality] === quality));
 
   // ---------- xp and levels ----------
@@ -2326,6 +2377,7 @@ function start() {
   }
   function arriveCollected(d, hp) {
     const R = Loot.RARITIES[d.item.rarity];
+    hero.pickup = { at: gameTime, color: R.color, icon: d.item.slot === 'weapon' ? 'blade' : 'gem' };   // the pixel hero holds it up
     burst(hp.x, 1.2, hp.z, 10 + d.item.rarity * 6, R.beam || dullGlow, { speed: 2.2 + d.item.rarity * 0.5, life: 0.35, size: 0.12, gravity: 0, up: 0.5 });
     const s = toScreen(hp.x, 1.2, hp.z);
     const el = document.createElement('div');
@@ -2928,6 +2980,7 @@ function start() {
     cdSpan[key] = skill.cooldown * stats.cdMult;
     cooldowns[key] = now + cdSpan[key];
     hero.lockUntil = now + skill.lock;
+    hero.lastSkill = { cls: spell ? heroClass : 'vanguard', key, start: now, lock: skill.lock };   // the pixel hero's cast pose
     const dirX = Math.sin(angle);
     const dirZ = Math.cos(angle);
     if (spell) {
@@ -4339,9 +4392,10 @@ function start() {
   }
   document.querySelectorAll('[data-class]').forEach(b => b.addEventListener('click', () => setClass(b.dataset.class)));
   setClass(CLASSES[params.get('class')] ? params.get('class') : 'vanguard');
-  // Stormbrand look test (Elementalist Q): Current / Pro / Ink
+  // spell look test: Current / Pro (Stormbrand only) / Ink (every spell, Dan 12/10)
   function setSpellLook(v) {
     spells.look = v;
+    particlePoints.material = spells.look === 'ink' ? pInkMat : pMat;
     document.querySelectorAll('[data-fx]').forEach(b => b.classList.toggle('on', b.dataset.fx === spells.look));
   }
   document.querySelectorAll('[data-fx]').forEach(b => b.addEventListener('click', () => setSpellLook(b.dataset.fx)));
@@ -4409,6 +4463,9 @@ function start() {
   // one compile; the hub's building kit gets its own compile when it arrives (hub.js onKit).
   {
     const warm = spells.warmupGroup();
+    const inkSparks = new THREE.Points(pGeo, pInkMat);
+    inkSparks.frustumCulled = false;
+    warm.add(inkSparks);
     warm.position.set(0, -50, 0);
     scene.add(warm);
     renderer.compile(scene, camera);
