@@ -982,6 +982,48 @@ function start() {
     torso.add(chest, tabard, ...pauldrons, gorget, mantle, head, cape, robeTop, scarf, ...rig.arms.map(a => a.shoulder));
     Object.assign(rig, { hips, torso, head });
     hero.body.add(hips, torso, ...rig.legs.map(l => l.thigh));
+    // the very first wanderer (12/05, 629d84b), rebuilt as it was: one bell-shaped cloak, a big hood with a tip,
+    // a black face with two cold eyes, a red scarf and a sword at the hip. It has no joints, so it moves as one piece
+    // (bob, lean, roll, squash) while the rig runs unseen underneath ('Original hooded' in the Hero row)
+    {
+      const oCloth = new THREE.MeshStandardMaterial({ color: 0x24232b, roughness: 0.95, envMapIntensity: 0.3 });
+      const oScarf = new THREE.MeshStandardMaterial({ color: 0x6e2a1d, roughness: 0.9, envMapIntensity: 0.3 });
+      const cloak = new THREE.Mesh(new THREE.LatheGeometry([
+        new THREE.Vector2(0.001, 0), new THREE.Vector2(0.44, 0.02), new THREE.Vector2(0.4, 0.45), new THREE.Vector2(0.31, 0.95),
+        new THREE.Vector2(0.24, 1.22), new THREE.Vector2(0.15, 1.36), new THREE.Vector2(0.001, 1.38)], 20), oCloth);
+      cloak.scale.z = 0.8;
+      const oHood = new THREE.Mesh(new THREE.SphereGeometry(0.2, 18, 14), oCloth);
+      oHood.position.set(0, 1.5, -0.02);
+      oHood.scale.set(1, 1.15, 1.1);
+      const oTip = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.3, 10), oCloth);
+      oTip.position.set(0, 1.62, -0.16);
+      oTip.rotation.x = -1.1;
+      const oFace = new THREE.Mesh(new THREE.CircleGeometry(0.12, 16), new THREE.MeshBasicMaterial({ color: 0x020203 }));
+      oFace.position.set(0, 1.48, 0.2);
+      const oEyes = [-0.045, 0.045].map((ex) => {
+        const e = new THREE.Mesh(new THREE.SphereGeometry(0.018, 8, 6), eyeMat);
+        e.position.set(ex, 1.5, 0.205);
+        return e;
+      });
+      const oScarfMesh = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.7, 0.03).translate(0, -0.35, 0), oScarf);
+      oScarfMesh.position.set(0.1, 1.34, -0.2);
+      oScarfMesh.rotation.x = 0.25;
+      const oArm = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.6, 8), darkCloth);
+      oArm.position.set(0.32, 1.0, 0.05);
+      oArm.rotation.z = 0.25;
+      const oSword = new THREE.Group();
+      oSword.position.set(0.38, 0.78, 0.12);
+      oSword.rotation.x = 0.35;
+      const oBlade = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.95, 0.012), steel);
+      oBlade.position.y = -0.55;
+      const oGuard = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.035, 0.05), steel);
+      oGuard.position.y = -0.06;
+      oSword.add(oBlade, oGuard);
+      const first = new THREE.Group();
+      first.add(cloak, oHood, oTip, oFace, ...oEyes, oScarfMesh, oArm, oSword);
+      outfit('original', first);
+      hero.body.add(first);
+    }
     hero.body.traverse(o => { if (o.isMesh && o.material !== eyeMat) o.castShadow = true; });
     hero.body.traverse(o => o.layers.set(1));   // layer 1 = the hero, so HD-2D can draw him separately
     hero.holder.add(hero.body);
@@ -1541,7 +1583,7 @@ function start() {
     document.querySelectorAll('[data-mobs]').forEach(b => b.classList.toggle('on', b.dataset.mobs === mode));
   }
   document.querySelectorAll('[data-mobs]').forEach(b => b.addEventListener('click', () => setMobs(b.dataset.mobs)));
-  setMobs(params.get('mobs') === 'slime' ? 'slime' : 'classic');
+  setMobs(params.get('mobs') === 'classic' ? 'classic' : 'slime');   // slimes are the default (Dan 12/10); ?mobs=classic for the old hollows
 
   // spell speed test (Dan 12/09: spells felt too fast; try slower, though he likes fast games). Scales how fast
   // projectiles travel, not cooldowns or damage. Panel row, or ?speed=100|80|65
@@ -1978,6 +2020,7 @@ function start() {
     if (k === '1') setLook('hd2d');
     if (k === '2') setLook('hybrid');
     if (k === '3') setLook('pixel');
+    if (k === '4') setLook('pixel3d');
     keys[k] = true;
   });
   window.addEventListener('keyup', (e) => {
@@ -2052,18 +2095,82 @@ function start() {
   scene.add(heroSprite);
   // a one-pixel dark outline around the rendered hero, the way hand-made sprites are inked, so he reads crisply
   // against any ground (the drawn pixel hero already has his own, so it is off in that look)
-  const spriteOutline = { uTexel: { value: new THREE.Vector2(1 / spriteTarget.width, 1 / spriteTarget.height) }, uOutline: { value: 1 } };
+  // uLevels > 0 is the "Stepped" style (Dan 12/10: "more pixelly and less defined ... more pixels of different
+  // darkness rather than gradating"): shading snaps to a few flat shades, with an ordered dither between them
+  const spriteOutline = { uTexel: { value: new THREE.Vector2(1 / spriteTarget.width, 1 / spriteTarget.height) }, uOutline: { value: 1 },
+    uLevels: { value: 0 } };
   heroSprite.material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, spriteOutline);
-    shader.fragmentShader = 'uniform vec2 uTexel;\nuniform float uOutline;\n' + shader.fragmentShader.replace('#include <map_fragment>', `
+    shader.fragmentShader = 'uniform vec2 uTexel;\nuniform float uOutline;\nuniform float uLevels;\n' + shader.fragmentShader.replace('#include <map_fragment>', `
       vec4 texel = texture2D(map, vUv);
       if (texel.a < 0.5 && uOutline > 0.5) {
         float o = max(max(texture2D(map, vUv + vec2(uTexel.x, 0.0)).a, texture2D(map, vUv - vec2(uTexel.x, 0.0)).a),
                       max(texture2D(map, vUv + vec2(0.0, uTexel.y)).a, texture2D(map, vUv - vec2(0.0, uTexel.y)).a));
         if (o > 0.5) texel = vec4(0.05, 0.035, 0.08, 1.0);
+      } else if (uLevels > 0.5 && texel.a >= 0.5) {
+        // 4x4 Bayer threshold from the texel's position, then each channel snapped to uLevels steps (in sRGB,
+        // so the steps look even), then back to linear
+        vec2 tp = floor(vUv / uTexel);
+        vec2 a = mod(tp, 2.0);
+        vec2 b = mod(floor(tp / 2.0), 2.0);
+        float bayer = (4.0 * (2.0 * a.x + 3.0 * a.y - 4.0 * a.x * a.y) + (2.0 * b.x + 3.0 * b.y - 4.0 * b.x * b.y) + 0.5) / 16.0;
+        // only the brightness is stepped (stepping each colour channel speckled the dark robe with colours)
+        vec3 s = pow(clamp(texel.rgb, 0.0, 1.0), vec3(1.0 / 2.2));
+        float lum = max(dot(s, vec3(0.3, 0.59, 0.11)), 1e-3);
+        float q = max(floor(lum * uLevels + bayer * 0.6 + 0.2) / uLevels, 0.5 / uLevels);
+        texel.rgb = pow(clamp(s * (q / lum), 0.0, 1.0), vec3(2.2));
       }
       diffuseColor *= texel;`);
   };
+  // afterimages: while he rolls, copies of the sprite are left behind and fade, in a cold flat tint (Look 1).
+  // Four tiny render targets are reused in turn; copying one is a single quad the size of the sprite.
+  const afterCopy = new FullScreenQuad(new THREE.MeshBasicMaterial({ map: spriteTarget.texture, transparent: true, blending: THREE.NoBlending }));   // keeps the alpha
+  const afterimages = [0, 1, 2, 3].map(() => {
+    const target = new THREE.WebGLRenderTarget(spriteTarget.width, spriteTarget.height, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+    const mat = new THREE.SpriteMaterial({ map: target.texture, transparent: true, depthWrite: false, fog: false });
+    mat.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <output_fragment>',
+        'if (diffuseColor.a < 0.02) discard;\ngl_FragColor = vec4(vec3(0.42, 0.78, 1.0), diffuseColor.a * 0.6);');
+    };
+    const s = new THREE.Sprite(mat);
+    s.visible = false;
+    s.renderOrder = 1;
+    scene.add(s);
+    return { target, s, age: 9 };
+  });
+  let afterNext = 0, afterAt = 0;
+  function updateAfterimages(dt, dodging) {
+    if (dodging && gameTime - afterAt > 0.045) {
+      afterAt = gameTime;
+      const a = afterimages[afterNext];
+      afterNext = (afterNext + 1) % afterimages.length;
+      if (a.target.width !== spriteTarget.width) a.target.setSize(spriteTarget.width, spriteTarget.height);
+      renderer.setRenderTarget(a.target);
+      renderer.setClearColor(0x000000, 0);
+      renderer.clear();
+      afterCopy.render(renderer);
+      renderer.setRenderTarget(null);
+      renderer.setClearColor(0x000000, 1);
+      a.s.position.copy(heroSprite.position);
+      a.s.scale.copy(heroSprite.scale);
+      a.s.center.copy(heroSprite.center);
+      a.age = 0;
+    }
+    for (const a of afterimages) {
+      a.age += dt;
+      a.s.visible = a.age < 0.22;
+      a.s.material.opacity = 1 - a.age / 0.22;
+    }
+  }
+  // sprite styles for the pixelated hero (Look 1): pixels per metre and shade steps
+  const SPRITE_STYLES = { smooth: { ppm: 27, levels: 0 }, stepped: { ppm: 22, levels: 9 }, chunky: { ppm: 15, levels: 7 } };
+  function setSpriteStyle(name) {
+    const st = SPRITE_STYLES[name] || SPRITE_STYLES.smooth;
+    spriteTarget.setSize(Math.round(2.6 * st.ppm), Math.round(2.8 * st.ppm));
+    spriteOutline.uTexel.value.set(1 / spriteTarget.width, 1 / spriteTarget.height);
+    spriteOutline.uLevels.value = st.levels;
+    document.querySelectorAll('[data-sprite]').forEach(b => b.classList.toggle('on', b.dataset.sprite === name));
+  }
   // the same sprite as a flat silhouette, drawn only where something hides him
   const ghostMat = new THREE.SpriteMaterial({ map: spriteTarget.texture, alphaTest: 0.5, depthFunc: THREE.GreaterDepth, depthWrite: false, fog: false });
   ghostMat.onBeforeCompile = (shader) => {
@@ -2238,6 +2345,57 @@ function start() {
   }));
   const gradeQuad = new FullScreenQuad(grade.material);
 
+  // Look 4, "Pixel 3D world" (brought back 12/10 from the first 3D tests, 629d84b, so every version is testable):
+  // the whole scene, hero included, is rendered at a third of the resolution, its colours snapped to a few levels
+  // with ordered dithering, edges outlined, then blown up with hard pixels.
+  const PIXEL3D = 3;
+  const pix3Target = new THREE.WebGLRenderTarget(Math.floor(window.innerWidth / PIXEL3D), Math.floor(window.innerHeight / PIXEL3D),
+    { type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+  pix3Target.depthTexture = new THREE.DepthTexture(pix3Target.width, pix3Target.height);
+  const pix3Quad = new FullScreenQuad(new THREE.ShaderMaterial({
+    uniforms: {
+      tColor: { value: pix3Target.texture }, tDepth: { value: pix3Target.depthTexture },
+      res: { value: new THREE.Vector2(pix3Target.width, pix3Target.height) }, near: { value: camera.near }, far: { value: camera.far },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `
+      uniform sampler2D tColor;
+      uniform sampler2D tDepth;
+      uniform vec2 res;
+      uniform float near;
+      uniform float far;
+      varying vec2 vUv;
+      vec3 toSRGB(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
+      float depthAt(vec2 uv) {
+        float z = texture2D(tDepth, uv).x * 2.0 - 1.0;
+        return (2.0 * near * far) / (far + near - z * (far - near));
+      }
+      void main() {
+        vec2 cell = (floor(vUv * res) + 0.5) / res;   // sample once per big pixel
+        vec3 c = toSRGB(clamp(texture2D(tColor, cell).rgb * 1.25, 0.0, 1.0));
+        // a darker outline where an object sits in front of what is behind it
+        float d = depthAt(cell);
+        float n = min(min(depthAt(cell + vec2(1.0, 0.0) / res), depthAt(cell - vec2(1.0, 0.0) / res)),
+                      min(depthAt(cell + vec2(0.0, 1.0) / res), depthAt(cell - vec2(0.0, 1.0) / res)));
+        float edge = step(0.06, (d - n) / d);
+        // 4x4 ordered dithering, then snap each channel to a few levels
+        vec2 tp = floor(vUv * res);
+        vec2 a = mod(tp, 2.0);
+        vec2 b = mod(floor(tp / 2.0), 2.0);
+        float bayer = (4.0 * (2.0 * a.x + 3.0 * a.y - 4.0 * a.x * a.y) + (2.0 * b.x + 3.0 * b.y - 4.0 * b.x * b.y)) / 16.0;
+        float levels = 7.0;
+        c = floor(c * levels + bayer) / levels;
+        c *= vec3(0.92, 0.96, 1.08);                       // cool night tint
+        c = mix(c, c * 0.45, edge);
+        c *= mix(0.6, 1.0, smoothstep(0.95, 0.35, length(vUv - 0.5)));
+        gl_FragColor = vec4(c, 1.0);
+      }`,
+    depthTest: false,
+    depthWrite: false,
+  }));
+
   // ---------- panel buttons ----------
   const settings = { look: 'hd2d', quality: 'high' };
   function setLook(look) {
@@ -2300,7 +2458,9 @@ function start() {
   document.querySelectorAll('[data-quality]').forEach(b => b.addEventListener('click', () => setQuality(b.dataset.quality)));
   document.getElementById('panel').addEventListener('pointerdown', e => e.stopPropagation());
   setPreset(PRESETS[params.get('cam')] ? params.get('cam') : 'arpg');
-  setLook(['hybrid', 'pixel'].includes(params.get('look')) ? params.get('look') : 'hd2d');   // the pixelated hooded wanderer is the default (Dan 12/10)
+  setLook(['hybrid', 'pixel', 'pixel3d'].includes(params.get('look')) ? params.get('look') : 'hd2d');   // the pixelated hooded wanderer is the default (Dan 12/10)
+  document.querySelectorAll('[data-sprite]').forEach(b => b.addEventListener('click', () => setSpriteStyle(b.dataset.sprite)));
+  setSpriteStyle(SPRITE_STYLES[params.get('sprite')] ? params.get('sprite') : 'smooth');
 
   // ---------- dimension shift test (Dan's idea 12/10, a brainstorm to play with) ----------
   // The hero exists in three "dimensions", each a look with its own moves:
@@ -3106,7 +3266,10 @@ function start() {
     const skill = spell || (heroClass === 'vanguard' || key === 'e' ? SKILLS[key] : null);
     if (!skill) return false;
     const now = gameTime;
-    if (hero.dead || dialog || cooldowns[key] > now || hero.lockUntil > now) return false;
+    // the roll cancels the end of a swing or a cast once the blow has landed or the spell has left the hand
+    const cancel = key === 'e' && ((hero.slash && hero.slash.hit) || (hero.cast && hero.cast.fired));
+    if (hero.dead || dialog || cooldowns[key] > now || (hero.lockUntil > now && !cancel)) return false;
+    if (cancel) { hero.slash = null; hero.cast = null; }
     const aim = cursorGround();
     if (!aim) return false;
     const p = hero.holder.position;
@@ -3283,12 +3446,17 @@ function start() {
     mocapHero.visible = mode === 'mocap' || mode === 'mannequin';
     realHero.visible = mode === 'real';
     if (mocapHero.visible) mocapHero.mode = mode === 'mocap' ? 'dressed' : 'mannequin';
-    const dress = mode === 'code' ? 'knight' : 'hooded';   // the mocap models leave the code rig running, unseen
-    hero.body.traverse((o) => { if (o.isMesh) o.visible = !mocap && (!o.userData.outfit || o.userData.outfit === dress); });
+    const dress = mode === 'code' ? 'knight' : mode === 'original' ? 'original' : 'hooded';   // mocap models leave the rig running, unseen
+    hero.body.traverse((o) => {
+      if (!o.isMesh) return;
+      const tag = o.userData.outfit;
+      // the original is one piece, so it hides the whole rig; the other outfits share the rig's bare limbs
+      o.visible = !mocap && (dress === 'original' ? tag === 'original' : (!tag || tag === dress));
+    });
     document.querySelectorAll('[data-hero]').forEach(b => b.classList.toggle('on', b.dataset.hero === mode));
   }
   document.querySelectorAll('[data-hero]').forEach(b => b.addEventListener('click', () => setHeroModel(b.dataset.hero)));
-  setHeroModel(['code', 'mocap', 'mannequin', 'real'].includes(params.get('hero')) ? params.get('hero') : 'hooded');   // the hooded wanderer is the default (Dan 12/10)
+  setHeroModel(['code', 'original', 'mocap', 'mannequin', 'real'].includes(params.get('hero')) ? params.get('hero') : 'hooded');   // the hooded wanderer is the default (Dan 12/10)
   function animateHero(dt, now, moving) {
     const rig = hero.rig;
     const lerp = THREE.MathUtils.lerp;
@@ -3446,6 +3614,7 @@ function start() {
     hero.tabard.rotation.x = -0.3 * w - anim.lean.v * 0.08;   // flaps back, and swings on a stop
     // dodge: tuck low; death: fall; otherwise bank into turns
     const dodging = hero.dodge && hero.dodge.until > now;
+    hero.body.rotation.x = Math.atan2(Math.sin(hero.body.rotation.x), Math.cos(hero.body.rotation.x));   // after a roll, don't unwind the full turn
     hero.body.rotation.x = lerp(hero.body.rotation.x, hero.dead ? -1.4 : (dodging ? 0.45 : 0.5 * stance.crouch), Math.min(1, dt * 10));
     hero.body.rotation.z = hero.dead ? 0 : bank + 0.4 * stance.weave;
     // duck (V): drop low, knees bent, body pitched forward under the blow and weaving to one side and back;
@@ -3745,7 +3914,7 @@ function start() {
     document.querySelectorAll('[data-warden]').forEach(b => b.classList.toggle('on', b.dataset.warden === mode));
   }
   document.querySelectorAll('[data-warden]').forEach(b => b.addEventListener('click', () => setWarden(b.dataset.warden)));
-  setWarden(['ink', 'graphic', 'smoke'].includes(params.get('warden')) ? params.get('warden') : '3d');
+  setWarden(['ink', 'graphic', '3d'].includes(params.get('warden')) ? params.get('warden') : 'smoke');   // the smoke wraith is the default (Dan 12/10); old ones by URL only
   // turn the pose numbers into joint angles. The legs are solved so the feet stay planted: the hips sit
   // exactly as high as the bent legs reach.
   const THIGH = 1.0;
@@ -4155,12 +4324,22 @@ function start() {
           // a tenth of a second to reach full speed: enough to feel weight, not enough to feel slow
           // guarding or ducking slows you; a jump keeps its run speed
           const full = HERO.speed * stats.speedMult * (1 - 0.45 * stance.guard) * (1 - 0.35 * stance.crouch);
-          hero.runSpeed = Math.min(full, (hero.runSpeed || 0) + full * 10 * dt);
+          hero.runSpeed = Math.min(full, (hero.runSpeed || 0) + full * 16 * dt);   // full speed in ~0.06 s
           const step = Math.min(d, hero.runSpeed * dt);
           walkFrom = { x: hp.x, z: hp.z, dirX: dx / d, dirZ: dz / d, step };
           hp.x += (dx / d) * step;
           hp.z += (dz / d) * step;
-          turnTowards(hero.holder, Math.atan2(dx, dz), dt);
+          turnTowards(hero.holder, Math.atan2(dx, dz), dt, 26);   // snaps round fast (was 14)
+          // a hard turn at speed skids: a kick of dust, a scuff and a little squash
+          if (hero.moveDir && hero.runSpeed > full * 0.6 && (dx * hero.moveDir.x + dz * hero.moveDir.z) / d < -0.3 && now - (hero.skidAt || 0) > 0.25) {
+            hero.skidAt = now;
+            burst(hp.x, groundHeight(hp) + 0.05, hp.z, 8, DUST, { speed: 1.6, life: 0.45, size: 0.2, gravity: -0.5, up: 0.3 });
+            sfx.skid();
+            anim.squash.v += 4;
+          }
+          hero.moveDir = hero.moveDir || { x: 0, z: 0 };
+          hero.moveDir.x = dx / d;
+          hero.moveDir.z = dz / d;
           moving = true;
         }
       }
@@ -4626,8 +4805,14 @@ function start() {
     update(simDt, viewDt);
     if (settings.look === 'hd2d') renderHeroSprite();
     else if (settings.look === 'pixel') renderPixelHero(viewDt);
+    updateAfterimages(viewDt, settings.look === 'hd2d' && !!hero.dodge && hero.dodge.until > gameTime);
     updateOcclusion(W(), H());
-    if (!quality.post) {
+    if (settings.look === 'pixel3d') {
+      renderer.setRenderTarget(pix3Target);
+      renderer.render(scene, camera);
+      renderer.setRenderTarget(null);
+      pix3Quad.render(renderer);
+    } else if (!quality.post) {
       // low quality: straight to the screen, no glow or grade passes
       renderer.setRenderTarget(null);
       renderer.render(scene, camera);
@@ -4690,6 +4875,8 @@ function start() {
     hdTarget.setSize(W(), H());
     hdBloom.setSize(window.innerWidth, window.innerHeight);
     dofQuad.material.uniforms.res.value.set(W(), H());
+    pix3Target.setSize(Math.floor(window.innerWidth / PIXEL3D), Math.floor(window.innerHeight / PIXEL3D));
+    pix3Quad.material.uniforms.res.value.set(pix3Target.width, pix3Target.height);
     pMat.uniforms.scale.value = window.innerHeight * 0.9;
   }
   window.addEventListener('resize', onResize);

@@ -255,6 +255,7 @@ export function createSpells(ctx) {
       pts.renderOrder = blending === THREE.AdditiveBlending ? 6 : 5;
       scene.add(pts);
       this.pts = pts;
+      this.vary = blending === THREE.AdditiveBlending;
       this.mats = {
         normal: mat,
         ink: new THREE.ShaderMaterial({ uniforms: mat.uniforms, vertexShader: pointVert, fragmentShader: inkFrag || frag,
@@ -272,7 +273,9 @@ export function createSpells(ctx) {
       this.pos[i3] = p.x; this.pos[i3 + 1] = p.y; this.pos[i3 + 2] = p.z;
       this.vel[i3] = v ? v.x : 0; this.vel[i3 + 1] = v ? v.y : 0; this.vel[i3 + 2] = v ? v.z : 0;
       this.c0.set(o.color, i3);
-      this.c1.set(o.color1 || o.color, i3);
+      // polish: a share of glowing sparks cool toward a neighbouring hue, so no effect is a single flat colour
+      const c1 = o.color1 || o.color;
+      this.c1.set(this.vary && !isInk() && Math.random() < 0.22 ? shiftHue(c1, 0.35) : c1, i3);
       const k = this.k;
       k[j] = 0; k[j + 1] = o.life; k[j + 2] = o.size; k[j + 3] = o.size1 ?? o.size * 0.3; k[j + 4] = o.alpha ?? 1;
       k[j + 5] = o.drag || 0; k[j + 6] = o.grav || 0; k[j + 7] = o.turb || 0; k[j + 8] = Math.random() * 100; k[j + 9] = o.spin ?? rand(-0.8, 0.8);
@@ -366,7 +369,9 @@ export function createSpells(ctx) {
       // three layers across the strip: deep-hued outer glow, the color itself, a thin white-hot core
       float m = max(max(uColor.r, uColor.g), max(uColor.b, 1e-4));
       vec3 deep = uColor * (uColor / m);
-      gl_FragColor = vec4((deep * glow * 0.5 + uColor * glow * glow * 0.35 + vec3(0.6) * core * uCore) * uAlpha * ends, 1.0);
+      // polish: a faint fringe in a neighbouring hue along the outer edge of the glow
+      vec3 fringe = (uColor * 0.6 + uColor.brg * 0.4) * smoothstep(0.35, 0.8, d) * glow * 0.6;
+      gl_FragColor = vec4((deep * glow * 0.5 + uColor * glow * glow * 0.35 + fringe + vec3(0.6) * core * uCore) * uAlpha * ends, 1.0);
     }`;
   // ink: a white core, the flat colour, a black outline; it thins instead of fading
   const inkRibbonFrag = `
@@ -469,6 +474,7 @@ export function createSpells(ctx) {
   // the night scene is dark, so even small lights read strongly; every intensity below is scaled by this
   const LIGHT = 0.4;
   function flash(p, color, intensity, dur = 0.3, dist = 9) {
+    if (!isInk() && intensity >= 3) impactPolish(p, color, intensity, dur);
     const s = lights.filter(x => !x.held).sort((a, b) => a.l.intensity - b.l.intensity)[0];
     if (!s) return;
     intensity *= LIGHT;
@@ -477,6 +483,59 @@ export function createSpells(ctx) {
     s.l.distance = dist;
     s.l.intensity = intensity;
     Object.assign(s, { t0: T, dur, i0: intensity });
+  }
+  // Polish layer for the regular look (Dan 12/10: "polish the non-ink spells so they all look more professional,
+  // maybe add layers of more colors"). Every spell flashes a light where it lands, so that one spot adds, for all of
+  // them: a pool of coloured light on the ground, a brief four-point flare with a second hue in its long arms, and a
+  // thin ring in a neighbouring hue. Spell heads get the same flare (see glowBall).
+  const flareTex = canvasTex(128, (g, s) => {
+    const c = s / 2;
+    const streak = (w, h, a) => {
+      g.save();
+      g.translate(c, c);
+      g.rotate(a);
+      const gr = g.createLinearGradient(-s / 2, 0, s / 2, 0);
+      gr.addColorStop(0, 'rgba(255,255,255,0)');
+      gr.addColorStop(0.5, 'rgba(255,255,255,' + h + ')');
+      gr.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = gr;
+      g.fillRect(-s / 2, -w / 2, s, w);
+      g.restore();
+    };
+    streak(3, 1, 0);
+    streak(3, 1, Math.PI / 2);
+    streak(2, 0.45, Math.PI / 4);
+    streak(2, 0.45, -Math.PI / 4);
+    radial(g, c, c, s * 0.16, [[0, 'rgba(255,255,255,1)'], [1, 'rgba(255,255,255,0)']]);
+  });
+  // a neighbouring hue: the colour with its channels nudged round (fire leans crimson-violet, ice leans teal-green)
+  const shiftHue = (c, k = 0.4) => [c[0] * (1 - k) + c[2] * k, c[1] * (1 - k) + c[0] * k, c[2] * (1 - k) + c[1] * k];
+  function impactPolish(p, color, intensity, dur) {
+    const size = Math.min(2.0, 0.8 + intensity * 0.14);
+    decal(glowTex, p, size * 1.6, color.map(c => c * 0.55), Math.max(0.45, dur * 1.8), { curve: k => (1 - k) * (1 - k) });
+    decal(ringTex, p, 0.4, shiftHue(color), 0.35, { grow: size * 1.2 / 0.4, curve: k => (1 - k) * 0.8 });
+    const m = Math.max(...color);
+    const fl = new THREE.Sprite(spriteMat(flareTex, color.map(c => (c + m) * 0.12)));
+    fl.position.copy(p);
+    fl.scale.setScalar(size * 1.4);
+    const fl2 = new THREE.Sprite(spriteMat(flareTex, shiftHue(color, 0.55).map(c => c * 0.18)));
+    fl2.position.copy(p);
+    fl2.material.rotation = Math.PI / 4;
+    fl2.scale.setScalar(size * 2.1);
+    scene.add(fl, fl2);
+    addFx((dt, age) => {
+      const k = age / 0.16;
+      if (k >= 1) {
+        drop(fl);
+        drop(fl2);
+        return false;
+      }
+      fl.material.opacity = 1 - k;
+      fl2.material.opacity = (1 - k) * 0.8;
+      fl.scale.setScalar(size * 1.4 * (1 + k * 0.5));
+      fl2.scale.setScalar(size * 2.1 * (1 - k * 0.3));
+      return true;
+    });
   }
   function holdLight(color, intensity, dist = 8) {
     const s = lights.find(x => !x.held);
@@ -575,6 +634,19 @@ export function createSpells(ctx) {
       h.visible = false;
     }
     g.add(dark, core, hot, h);
+    if (!isInk()) {
+      // polish: a slowly turning flare and an outer halo in a neighbouring hue, so the head of a spell has layers
+      const fl = new THREE.Sprite(spriteMat(flareTex, color.map(c => (c + m) * 0.35)));
+      fl.scale.setScalar(halo * 1.5);
+      const h2 = new THREE.Sprite(spriteMat(glowTex, shiftHue(color, 0.5).map(c => c * (c / m) * 0.25)));
+      h2.scale.setScalar(halo * 1.7);
+      g.add(fl, h2);
+      addFx((dt, age) => {
+        if (!g.parent || age > 12) return false;
+        fl.material.rotation += dt * 1.6;
+        return true;
+      });
+    }
     scene.add(g);
     return g;
   }
